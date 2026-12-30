@@ -460,7 +460,7 @@ impl DisckoApp {
                     .name()
                     .map(|s| s.trim().to_owned())
                     .filter(|s| !s.is_empty() && !s.starts_with('\\') && s.chars().count() <= 16)
-                    .unwrap_or_else(|| format!("Monitor {}", i + 1));
+                    .unwrap_or_else(|| base::tr1("Monitor {}", i + 1));
                 MonitorEntry {
                     index: i,
                     label: format!("{short} ({}×{})", size.width, size.height),
@@ -739,14 +739,15 @@ impl DisckoApp {
     }
 
     fn apply_photo_scene(&mut self, scene: PhotoScene) {
+        crate::morph::hold_still(true);
         self.onboarding.active = false;
         self.library.open = false;
-        self.library.slide_t = 0.0;
+        self.library.bloom.set(false);
         self.library.detail = None;
         self.library.query.clear();
         self.library.debounced_query.clear();
         self.settings.open = false;
-        self.settings.slide_t = 0.0;
+        self.settings.bloom.set(false);
         self.bar.theme_popover = false;
         self.bar_alpha = 1.0;
         self.rest_forced = false;
@@ -768,12 +769,12 @@ impl DisckoApp {
             }
             PhotoScene::LibraryPlaylists => {
                 self.library.open = true;
-                self.library.slide_t = 1.0;
+                self.library.bloom.set(true);
                 self.library.tab = LibraryTab::Playlists;
             }
             PhotoScene::LibraryDetail => {
                 self.library.open = true;
-                self.library.slide_t = 1.0;
+                self.library.bloom.set(true);
                 self.library.tab = LibraryTab::Playlists;
                 if let Some(f) = &self.fake {
                     self.library.detail = f.playlists.first().cloned();
@@ -781,12 +782,12 @@ impl DisckoApp {
             }
             PhotoScene::LibraryQueue => {
                 self.library.open = true;
-                self.library.slide_t = 1.0;
+                self.library.bloom.set(true);
                 self.library.tab = LibraryTab::Queue;
             }
             PhotoScene::LibraryDisconnected => {
                 self.library.open = true;
-                self.library.slide_t = 1.0;
+                self.library.bloom.set(true);
                 self.library.tab = LibraryTab::Playlists;
                 if let Some(f) = &mut self.fake {
                     f.force_disconnected = true;
@@ -794,7 +795,7 @@ impl DisckoApp {
             }
             PhotoScene::LibraryFailed => {
                 self.library.open = true;
-                self.library.slide_t = 1.0;
+                self.library.bloom.set(true);
                 self.library.tab = LibraryTab::Playlists;
                 if let Some(f) = &mut self.fake {
                     f.force_failed_tracks = true;
@@ -803,7 +804,7 @@ impl DisckoApp {
             }
             PhotoScene::Settings => {
                 self.settings.open = true;
-                self.settings.slide_t = 1.0;
+                self.settings.bloom.set(true);
             }
             PhotoScene::OnboardingWelcome => {
                 self.onboarding.active = true;
@@ -1219,7 +1220,7 @@ impl eframe::App for DisckoApp {
             ctx.request_repaint_after(delay);
         }
         let mut lib_actions = Vec::new();
-        let lib_inset = if self.library.open || self.library.slide_t > 0.005 {
+        let lib_inset = if self.library.open || self.library.bloom.busy() {
             let login = self.current_login();
             let playlists = if self.use_local_fake() {
                 Load::Ready(self.fake.as_ref().map_or(vec![], |f| f.playlists.clone()))
@@ -1266,10 +1267,12 @@ impl eframe::App for DisckoApp {
             let use_fake = self.use_local_fake();
             let fake_ref = self.fake.as_ref();
             let cloud_ref = &self.cloud;
+            let lib_from = if self.library.by_search { self.bar.find } else { self.bar.queue };
             library::show(
                 &ctx,
                 &mut self.library,
                 &data,
+                lib_from,
                 &mut self.covers,
                 |art, max| {
                     if use_fake {
@@ -1356,8 +1359,10 @@ impl eframe::App for DisckoApp {
         let monitors = self.list_monitors();
         let sources = self.current_sources();
         let login = self.current_login();
-        let set_inset = if self.settings.open || self.settings.slide_t > 0.005 {
+        let set_inset = if self.settings.open || self.settings.bloom.busy() {
+            let language = self.cloud.pref("idioma").unwrap_or_else(|| "auto".into());
             let sview = SettingsView {
+                language: &language,
                 theme_id: &self.theme_id,
                 chosen_source: self.chosen_source.as_deref(),
                 sources: &sources,
@@ -1368,7 +1373,7 @@ impl eframe::App for DisckoApp {
                 monitors: &monitors,
                 login: &login,
             };
-            settings::show(&ctx, &mut self.settings, &sview, &mut set_actions)
+            settings::show(&ctx, &mut self.settings, &sview, self.bar.gear, &mut set_actions)
         } else {
             0.0
         };
@@ -1415,6 +1420,12 @@ impl eframe::App for DisckoApp {
                     self.settings.open = false;
                     self.onboarding.active = true;
                     self.onboarding.step = Step::Welcome;
+                }
+                SettingsAction::SetLanguage(id) => {
+                    self.cloud.set_pref("idioma", id);
+                    base::idioma::choose(id);
+                    self.cloud.retell();
+                    ctx.request_repaint();
                 }
                 SettingsAction::PreviewRestClock => {
                     self.settings.open = false;
@@ -1542,6 +1553,7 @@ impl eframe::App for DisckoApp {
                         .set_pref("barra_fixa", if self.pinned { "1" } else { "0" });
                 }
                 BarAction::OpenSearch => {
+                    self.library.by_search = !self.library.open;
                     self.settings.open = false;
                     self.library.open = true;
                     self.library.detail = None;
@@ -1609,7 +1621,7 @@ impl eframe::App for DisckoApp {
                 } else {
                     ctx.request_repaint_after(rem - Duration::from_millis(350));
                 }
-                draw_toast(&ctx, msg, alpha);
+                draw_toast(&ctx, base::tr(msg), alpha);
             }
         }
 

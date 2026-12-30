@@ -8,7 +8,7 @@ use egui::{
     pos2, vec2,
 };
 
-use crate::{fonts, icons, theme};
+use crate::{fonts, icons, morph, theme};
 
 pub enum BarAction {
     PlayPause,
@@ -35,6 +35,11 @@ pub struct BarState {
     pub dragging_volume: Option<f32>,
     pub last_rect: Option<Rect>,
     pub popover_rect: Option<Rect>,
+    pub popover: morph::Bloom,
+    /// Onde estão os botões que abrem painéis: é de lá que eles nascem.
+    pub gear: Option<Rect>,
+    pub queue: Option<Rect>,
+    pub find: Option<Rect>,
 }
 
 impl Default for BarState {
@@ -45,6 +50,10 @@ impl Default for BarState {
             dragging_volume: None,
             last_rect: None,
             popover_rect: None,
+            popover: morph::Bloom::default(),
+            gear: None,
+            queue: None,
+            find: None,
         }
     }
 }
@@ -73,6 +82,8 @@ pub fn show(
         state.last_rect = None;
         state.popover_rect = None;
         state.theme_popover = false;
+        state.popover.set(false);
+        (state.gear, state.queue, state.find) = (None, None, None);
         return;
     }
 
@@ -404,7 +415,7 @@ pub fn show(
             ui.scope_builder(egui::UiBuilder::new().max_rect(top_right), |ui| {
                 ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
-                    if theme::icon_button(
+                    let r = theme::icon_button(
                         ui,
                         30.0,
                         16.0,
@@ -412,12 +423,12 @@ pub fn show(
                         bc.settings_open,
                         true,
                         "Ajustes (Ctrl+,)",
-                    )
-                    .clicked()
-                    {
+                    );
+                    state.gear = Some(r.rect);
+                    if r.clicked() {
                         actions.push(BarAction::ToggleSettings);
                     }
-                    if theme::icon_button(
+                    let r = theme::icon_button(
                         ui,
                         30.0,
                         16.0,
@@ -425,12 +436,12 @@ pub fn show(
                         bc.library_open,
                         true,
                         "Biblioteca e fila (Q)",
-                    )
-                    .clicked()
-                    {
+                    );
+                    state.queue = Some(r.rect);
+                    if r.clicked() {
                         actions.push(BarAction::ToggleLibrary);
                     }
-                    if theme::icon_button(
+                    let r = theme::icon_button(
                         ui,
                         30.0,
                         16.0,
@@ -438,9 +449,9 @@ pub fn show(
                         false,
                         false,
                         "Buscar (Ctrl+K)",
-                    )
-                    .clicked()
-                    {
+                    );
+                    state.find = Some(r.rect);
+                    if r.clicked() {
                         actions.push(BarAction::OpenSearch);
                     }
                 });
@@ -494,16 +505,15 @@ pub fn show(
             }
         });
 
-    // Popover de temas acima do botão de paleta
-    if state.theme_popover {
-        if let Some(anchor) = themes_anchor {
-            show_theme_popover(ctx, state, anchor, bc.theme_id, actions);
-        } else {
-            state.theme_popover = false;
-            state.popover_rect = None;
-        }
-    } else {
-        state.popover_rect = None;
+    // Popover de temas acima do botão de paleta: cresce dele e volta para ele
+    if themes_anchor.is_none() {
+        state.theme_popover = false;
+        state.popover.set(false);
+    }
+    state.popover.tick(ctx, state.theme_popover);
+    state.popover_rect = None;
+    if let (Some(anchor), true) = (themes_anchor, state.popover.visible()) {
+        show_theme_popover(ctx, state, anchor, bc.theme_id, actions);
     }
 }
 
@@ -525,15 +535,18 @@ fn show_theme_popover(
     let x = (anchor.center().x - pop_w * 0.5).clamp(screen.left() + 12.0, screen.right() - pop_w - 12.0);
     let y = (anchor.top() - pop_h - 14.0).max(screen.top() + 12.0);
     let pop_rect = Rect::from_min_size(pos2(x.round(), y.round()), vec2(pop_w, pop_h));
-    state.popover_rect = Some(pop_rect);
+    state.popover_rect = state.theme_popover.then_some(pop_rect);
+    let bloom = state.popover;
 
-    Area::new(Id::unique("discko_theme_popover"))
+    let area = Area::new(Id::unique("discko_theme_popover"))
         .order(Order::Tooltip)
         .fade_in(false)
         .fixed_pos(pop_rect.min)
+        .interactable(state.theme_popover)
         .show(ctx, |ui| {
             ui.set_min_size(pop_rect.size());
             ui.set_max_size(pop_rect.size());
+            ui.multiply_opacity(bloom.alpha());
             let cr = CornerRadius::same(theme::RADIUS);
             let painter = ui.painter();
             painter.add(theme::panel_shadow().as_shape(pop_rect, cr));
@@ -548,7 +561,7 @@ fn show_theme_popover(
             painter.text(
                 pos2(pop_rect.left() + 14.0, pop_rect.top() + 18.0),
                 Align2::LEFT_CENTER,
-                "TEMAS DA SALA",
+                base::tr("TEMAS DA SALA"),
                 fonts::bold(11.0),
                 theme::TEXT_SECONDARY,
             );
@@ -581,7 +594,7 @@ fn show_theme_popover(
                 ui.painter().text(
                     pos2(cell.center().x, cell.bottom() - 12.0),
                     Align2::CENTER_CENTER,
-                    t.title,
+                    base::tr(t.title),
                     if active { fonts::semibold(11.5) } else { fonts::regular(11.5) },
                     if active { theme::TEXT_PRIMARY } else { theme::TEXT_SECONDARY },
                 );
@@ -591,4 +604,5 @@ fn show_theme_popover(
                 }
             }
         });
+    bloom.place(ctx, area.response.layer_id, pop_rect, Some(anchor));
 }

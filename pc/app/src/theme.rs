@@ -120,6 +120,7 @@ pub fn pill_button(
     style: PillStyle,
     height: f32,
 ) -> Response {
+    let label = base::tr(label);
     let font = fonts::semibold(if height >= 36.0 { 13.5 } else { 12.5 });
     let galley = ui
         .painter()
@@ -213,6 +214,7 @@ pub fn icon_button(
     show_dot: bool,
     tooltip: &str,
 ) -> Response {
+    let tooltip = base::tr(tooltip);
     let (rect, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click());
     if resp.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);

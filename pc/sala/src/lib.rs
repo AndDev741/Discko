@@ -323,7 +323,7 @@ fn card(now: &Playback) -> Card {
     let same = |a: &str, b: &str| a.trim().to_lowercase() == b.trim().to_lowercase();
     match &now.track {
         Some(t) => Card { title: t.title.clone(), artist: t.artist.clone(), album: if same(&t.album, &t.title) || same(&t.album, &t.artist) { String::new() } else { t.album.clone() } }, // álbum homônimo não repete
-        None => Card { title: "Escolha um disco".into(), artist: if now.app.is_empty() { "Dê o play numa música e ela toca aqui".into() } else { format!("Dê o play no {} e ele toca aqui", now.app) }, album: String::new() },
+        None => Card { title: tr("Escolha um disco").into(), artist: if now.app.is_empty() { tr("Dê o play numa música e ela toca aqui").into() } else { tr1("Dê o play no {} e ele toca aqui", &now.app) }, album: String::new() },
     }
 }
 

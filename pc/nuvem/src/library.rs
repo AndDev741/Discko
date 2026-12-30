@@ -125,6 +125,11 @@ impl Default for Spot {
     }
 }
 impl Spot {
+    pub fn retell(&mut self) {
+        self.playlists = Slot::default();
+        self.tracks.clear();
+        self.opened.clear();
+    }
     /// Apaga tudo que é da conta.
     pub fn forget(&mut self) {
         self.on = false;
@@ -173,14 +178,14 @@ pub fn item(r: &Value) -> Option<Item> {
             Kind::Playlist,
             match r["items"]["total"].as_u64().or_else(|| r["tracks"]["total"].as_u64()) {
                 Some(0) => String::new(),
-                Some(1) => "1 música".into(),
-                Some(n) => format!("{n} músicas"),
+                Some(1) => tr("1 música").into(),
+                Some(n) => tr1("{} músicas", n),
                 None => "Playlist".into(),
             },
         ),
-        "artist" => (Kind::Artist, "Artista".into()),
+        "artist" => (Kind::Artist, tr("Artista").into()),
         "show" => (Kind::Playlist, r["publisher"].as_str().unwrap_or("Podcast").into()),
-        "album" => (Kind::Album, format!("Álbum · {who}")),
+        "album" => (Kind::Album, tr1("Álbum · {}", who)),
         _ => (Kind::Track, who),
     };
     Some(Item {

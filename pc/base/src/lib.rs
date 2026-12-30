@@ -1,4 +1,7 @@
 //! Tipos que as partes do Discko trocam entre si. Mudou aqui, mudou pra todo mundo.
+pub mod idioma;
+pub use idioma::{tr, tr1};
+
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
 /// Chamado de qualquer thread quando há novidade: a janela se redesenha.

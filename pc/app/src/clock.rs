@@ -22,7 +22,27 @@ impl LocalTime {
     }
 
     pub fn hh_mm(&self) -> String {
+        if base::idioma::twelve_hours() {
+            return format!("{}:{:02}", (self.hour + 11) % 12 + 1, self.minute);
+        }
+        self.hh_mm_24()
+    }
+
+    pub fn hh_mm_24(&self) -> String {
         format!("{:02}:{:02}", self.hour, self.minute)
+    }
+
+    pub fn date(&self) -> String {
+        if !base::idioma::english() {
+            return self.date_pt_br();
+        }
+        const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+        const MONTHS: [&str; 12] = [
+            "January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+            "November", "December",
+        ];
+        let m = MONTHS[self.month.saturating_sub(1).min(11) as usize];
+        format!("{}, {m} {}", DAYS[(self.weekday as usize).min(6)], self.day)
     }
 
     pub fn date_pt_br(&self) -> String {
@@ -155,18 +175,15 @@ pub fn draw_rest_clock(
     painter.text(
         pos2(center.x, center.y + clock_size * 0.56),
         Align2::CENTER_CENTER,
-        time.date_pt_br(),
+        time.date(),
         fonts::semibold((clock_size * 0.14).clamp(15.0, 22.0)),
         sub_col,
     );
 
     if let Some((title, artist)) = paused_track {
         if !title.is_empty() {
-            let line = if artist.is_empty() {
-                format!("Em pausa · {title}")
-            } else {
-                format!("Em pausa · {title} — {artist}")
-            };
+            let song = if artist.is_empty() { title.to_string() } else { format!("{title} — {artist}") };
+            let line = base::tr1("Em pausa · {}", song);
             painter.text(
                 pos2(center.x, rect.bottom() - 42.0),
                 Align2::CENTER_CENTER,

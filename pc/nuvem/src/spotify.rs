@@ -473,7 +473,7 @@ fn reply(stream: &mut TcpStream, status: &str, body: &str) {
 
 /// A página que o navegador mostra na volta: um disco girando na sala do Discko.
 pub fn page(title: &str, text: &str, good: bool) -> String {
-    PAGE.replace("{title}", title).replace("{text}", text).replace("{spin}", if good { "running" } else { "paused" })
+    PAGE.replace("pt-BR", if base::idioma::english() { "en" } else { "pt-BR" }).replace("{title}", base::tr(title)).replace("{text}", base::tr(text)).replace("{spin}", if good { "running" } else { "paused" })
 }
 const PAGE: &str = r#"<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Discko</title><style>
 *{box-sizing:border-box;margin:0;padding:0}

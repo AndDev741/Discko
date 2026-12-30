@@ -8,7 +8,8 @@ use egui::{
 use nuvem::Login;
 use som::Source;
 
-use crate::{fonts, icons, theme};
+use base::tr;
+use crate::{fonts, icons, morph, theme};
 
 pub const REST_PRESETS: &[u32] = &[0, 1, 2, 5, 10, 15, 30, 60];
 
@@ -33,11 +34,13 @@ pub enum SettingsAction {
     DisconnectSpotify,
     ReplayOnboarding,
     PreviewRestClock,
+    /// "auto", "pt" ou "en".
+    SetLanguage(&'static str),
 }
 
 pub struct SettingsState {
     pub open: bool,
-    pub slide_t: f32,
+    pub bloom: morph::Bloom,
     pub last_rect: Option<Rect>,
 }
 
@@ -45,7 +48,7 @@ impl Default for SettingsState {
     fn default() -> Self {
         Self {
             open: false,
-            slide_t: 0.0,
+            bloom: morph::Bloom::default(),
             last_rect: None,
         }
     }
@@ -61,53 +64,43 @@ pub struct SettingsView<'a> {
     pub start_fullscreen: bool,
     pub monitors: &'a [MonitorEntry],
     pub login: &'a Login,
+    pub language: &'a str,
 }
 
 pub fn show(
     ctx: &egui::Context,
     state: &mut SettingsState,
     view: &SettingsView<'_>,
+    from: Option<Rect>,
     actions: &mut Vec<SettingsAction>,
 ) -> f32 {
-    let target = if state.open { 1.0 } else { 0.0 };
-    let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.05);
-    if (state.slide_t - target).abs() > 0.005 {
-        let rate = 1.0 - (-dt * 14.0).exp();
-        state.slide_t += (target - state.slide_t) * rate;
-        if (state.slide_t - target).abs() <= 0.005 {
-            state.slide_t = target;
-        } else {
-            ctx.request_repaint();
-        }
-    } else {
-        state.slide_t = target;
-    }
-
-    if state.slide_t <= 0.005 {
+    state.bloom.tick(ctx, state.open);
+    if !state.bloom.visible() {
         state.last_rect = None;
-        return 0.0;
+        return inset(ctx) * state.bloom.side;
     }
 
     let screen = ctx.viewport_rect();
     let panel_w = (screen.width() - 24.0).clamp(300.0, 384.0);
     let margin = 12.0;
-    let shown_x = screen.right() - panel_w - margin;
-    let hidden_x = screen.right() + 16.0;
-    let x = hidden_x + (shown_x - hidden_x) * state.slide_t;
+    let x = screen.right() - panel_w - margin;
     let rect = Rect::from_min_size(
         pos2(x.round(), screen.top() + margin),
         vec2(panel_w, (screen.height() - margin * 2.0).max(240.0)),
     );
-    state.last_rect = Some(rect);
+    state.last_rect = state.open.then_some(rect);
+    let bloom = state.bloom;
 
-    Area::new(Id::unique("discko_settings"))
+    let area = Area::new(Id::unique("discko_settings"))
         .order(Order::Middle)
         .fade_in(false)
         .fixed_pos(rect.min)
+        .interactable(state.open)
         .show(ctx, |ui| {
             ui.set_min_size(rect.size());
             ui.set_max_size(rect.size());
             ui.set_clip_rect(rect);
+            ui.multiply_opacity(bloom.alpha());
 
             let cr = CornerRadius::same(theme::RADIUS);
             let painter = ui.painter();
@@ -122,10 +115,11 @@ pub fn show(
 
             let inner = rect.shrink2(vec2(14.0, 14.0));
             ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+                ui.multiply_opacity(bloom.content_alpha());
                 // Cabeçalho
                 ui.horizontal(|ui| {
                     ui.label(
-                        egui::RichText::new("Ajustes")
+                        egui::RichText::new(tr("Ajustes"))
                             .font(fonts::bold(20.0))
                             .color(theme::TEXT_PRIMARY),
                     );
@@ -199,7 +193,7 @@ pub fn show(
                                 ui.painter().text(
                                     pos2(cell.center().x, cell.bottom() - 12.0),
                                     Align2::CENTER_CENTER,
-                                    t.title,
+                                    tr(t.title),
                                     if active { fonts::semibold(11.0) } else { fonts::regular(11.0) },
                                     if active { theme::TEXT_PRIMARY } else { theme::TEXT_SECONDARY },
                                 );
@@ -253,7 +247,7 @@ pub fn show(
                             if view.sources.is_empty() {
                                 ui.add_space(4.0);
                                 ui.label(
-                                    egui::RichText::new("Abra seu player de música para vê-lo listado aqui.")
+                                    egui::RichText::new(tr("Abra seu player de música para vê-lo listado aqui."))
                                         .font(fonts::regular(11.5))
                                         .color(theme::TEXT_MUTED),
                                 );
@@ -283,12 +277,12 @@ pub fn show(
                                 ui.vertical(|ui| {
                                     ui.spacing_mut().item_spacing.y = 1.0;
                                     ui.label(
-                                        egui::RichText::new("Relógio de descanso")
+                                        egui::RichText::new(tr("Relógio de descanso"))
                                             .font(fonts::semibold(13.5))
                                             .color(theme::TEXT_PRIMARY),
                                     );
                                     ui.label(
-                                        egui::RichText::new("Com a música parada (0 = nunca)")
+                                        egui::RichText::new(tr("Com a música parada (0 = nunca)"))
                                             .font(fonts::regular(11.5))
                                             .color(theme::TEXT_SECONDARY),
                                     );
@@ -332,7 +326,7 @@ pub fn show(
                             // Monitor
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    egui::RichText::new("Monitor")
+                                    egui::RichText::new(tr("Monitor"))
                                         .font(fonts::semibold(13.5))
                                         .color(theme::TEXT_PRIMARY),
                                 );
@@ -355,7 +349,7 @@ pub fn show(
                             ui.add_space(6.0);
                             if view.monitors.is_empty() {
                                 ui.label(
-                                    egui::RichText::new("Monitor principal")
+                                    egui::RichText::new(tr("Monitor principal"))
                                         .font(fonts::regular(12.0))
                                         .color(theme::TEXT_SECONDARY),
                                 );
@@ -390,7 +384,7 @@ pub fn show(
                                         Login::Off => ("Desconectada", theme::TEXT_SECONDARY),
                                     };
                                     ui.label(
-                                        egui::RichText::new(status_txt)
+                                        egui::RichText::new(tr(status_txt))
                                             .font(fonts::semibold(13.5))
                                             .color(status_col),
                                     );
@@ -400,7 +394,7 @@ pub fn show(
                                         _ => "Para ver playlists, fila e buscar músicas",
                                     };
                                     ui.label(
-                                        egui::RichText::new(sub)
+                                        egui::RichText::new(tr(sub))
                                             .font(fonts::regular(11.5))
                                             .color(theme::TEXT_SECONDARY),
                                     );
@@ -433,11 +427,28 @@ pub fn show(
                             });
                         });
 
-                        // 5. Geral + atalhos
+                        // 5. Idioma
+                        section_card(ui, "IDIOMA", |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                                for (id, name) in [("auto", "Automático"), ("pt", "Português"), ("en", "English")] {
+                                    let style = if view.language == id {
+                                        theme::PillStyle::ActiveWhite
+                                    } else {
+                                        theme::PillStyle::Secondary
+                                    };
+                                    if theme::pill_button(ui, name, None, style, 30.0).clicked() {
+                                        actions.push(SettingsAction::SetLanguage(id));
+                                    }
+                                }
+                            });
+                        });
+
+                        // 6. Geral + atalhos
                         section_card(ui, "GERAL", |ui| {
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    egui::RichText::new("Tela de abertura")
+                                    egui::RichText::new(tr("Tela de abertura"))
                                         .font(fonts::semibold(13.5))
                                         .color(theme::TEXT_PRIMARY),
                                 );
@@ -457,9 +468,9 @@ pub fn show(
                             });
                             hairline(ui);
                             ui.label(
-                                egui::RichText::new(
+                                egui::RichText::new(tr(
                                     "Atalhos: Espaço (tocar), ←/→ (faixa), ↑/↓ (volume), F/F11 (tela cheia), L (letra), Q (fila), Ctrl+K (busca), Ctrl+, (ajustes).",
-                                )
+                                ))
                                 .font(fonts::regular(11.5))
                                 .color(theme::TEXT_MUTED),
                             );
@@ -469,14 +480,21 @@ pub fn show(
             });
         });
 
-    (panel_w + margin * 2.0) * state.slide_t
+    bloom.place(ctx, area.response.layer_id, rect, from);
+
+    inset(ctx) * bloom.side
+}
+
+/// Espaço que o painel ocupa à direita.
+fn inset(ctx: &egui::Context) -> f32 {
+    (ctx.viewport_rect().width() - 24.0).clamp(300.0, 384.0) + 24.0
 }
 
 fn section_card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 6.0;
         ui.label(
-            egui::RichText::new(title)
+            egui::RichText::new(tr(title))
                 .font(fonts::bold(11.0))
                 .color(theme::TEXT_SECONDARY),
         );
@@ -499,13 +517,13 @@ fn toggle_row(ui: &mut Ui, title: &str, subtitle: Option<&str>, value: &mut bool
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
             ui.label(
-                egui::RichText::new(title)
+                egui::RichText::new(tr(title))
                     .font(fonts::semibold(13.5))
                     .color(theme::TEXT_PRIMARY),
             );
             if let Some(sub) = subtitle {
                 ui.label(
-                    egui::RichText::new(sub)
+                    egui::RichText::new(tr(sub))
                         .font(fonts::regular(11.5))
                         .color(theme::TEXT_SECONDARY),
                 );

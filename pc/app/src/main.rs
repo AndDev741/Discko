@@ -8,6 +8,7 @@ mod fake;
 mod fonts;
 mod icons;
 mod library;
+mod morph;
 mod onboarding;
 mod settings;
 mod single;
@@ -60,6 +61,7 @@ fn main() -> eframe::Result {
     });
 
     let cloud = Cloud::start(Arc::clone(&notify));
+    base::idioma::choose(&cloud.pref("idioma").unwrap_or_default());
     let players = Players::start(notify);
 
     let mut viewport = ViewportBuilder::default()
@@ -156,7 +158,7 @@ mod tests {
             day: 30,
             month: 12,
         };
-        assert_eq!(t.hh_mm(), "21:45");
+        assert_eq!(t.hh_mm_24(), "21:45");
         assert_eq!(t.date_pt_br(), "quarta-feira, 30 de dezembro");
         assert_eq!(t.secs_until_next_minute(), 50);
     }

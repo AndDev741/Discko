@@ -219,6 +219,11 @@ impl Cloud {
     /// O player está no DJ (as músicas vêm encurtadas): a letra usa a gravação inteira.
     pub fn set_dj(&self, on: bool) { lock(&self.0.spot).dj = on }
 
+    /// Trocou o idioma: "32 músicas" já vem escrito nas listas, então elas são pedidas de novo.
+    pub fn retell(&self) {
+        lock(&self.0.spot).retell();
+    }
+
     /// Preferências, gravadas sozinhas.
     pub fn pref(&self, key: &str) -> Option<String> { self.0.store.pref(key) }
     pub fn set_pref(&self, key: &str, value: &str) { self.0.set_pref(key, value) }

@@ -8,7 +8,7 @@ fn main() {
             let mut res = winresource::WindowsResource::new();
             res.set_icon("recursos/discko.ico");
             res.set("ProductName", "Discko");
-            res.set("FileDescription", "Discko — Sala de vinil");
+            res.set("FileDescription", "Discko");
             res.set("OriginalFilename", "discko.exe");
             res.set("InternalName", "discko");
             if let Err(err) = res.compile() {

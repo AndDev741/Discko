@@ -6,11 +6,12 @@ use std::time::{Duration, Instant};
 use base::{Art, Item, Kind, Load, Playback, Pixels};
 use egui::{
     Align2, Area, Color32, CornerRadius, CursorIcon, Id, Layout, Order, Rect, ScrollArea, Sense,
-    Stroke, StrokeKind, TextEdit, Ui, pos2, vec2,
+    Stroke, StrokeKind, TextEdit, TextureHandle, Ui, pos2, vec2,
 };
 use nuvem::Login;
 
-use crate::{fonts, icons, theme};
+use base::tr;
+use crate::{fonts, icons, morph, theme};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LibraryTab {
@@ -43,8 +44,89 @@ pub struct LibraryState {
     pub focus_search: bool,
     pub detail: Option<Item>,
     pub added_feedback: Option<(String, Instant)>,
-    pub slide_t: f32,
+    pub bloom: morph::Bloom,
     pub last_rect: Option<Rect>,
+    /// Aberta pela lupa: o painel nasce dela.
+    pub by_search: bool,
+    page: Page,
+}
+
+/// Passagem entre a lista e a playlist: a capa voa da linha para o topo, e volta.
+#[derive(Default)]
+struct Page {
+    uri: Option<String>,
+    item: Option<Item>,
+    row: Option<Rect>,
+    hero: Option<Rect>,
+    /// 0 = acabou de sair, 1 = pousou.
+    flight: Option<morph::Spring>,
+    age: f32,
+}
+
+fn clicked_cover() -> Id {
+    Id::unique("lib_clicked_cover")
+}
+
+impl LibraryState {
+    /// Anda a passagem; devolve o quanto a página nova já apareceu.
+    fn turn_page(&mut self, ctx: &egui::Context) -> f32 {
+        let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.05);
+        let page = &mut self.page;
+        page.age += dt;
+        if self.detail.as_ref().map(|i| &i.uri) != page.uri.as_ref() {
+            page.uri = self.detail.as_ref().map(|i| i.uri.clone());
+            page.age = 0.0;
+            if self.detail.is_some() {
+                page.item = self.detail.clone();
+                page.row = ctx.data_mut(|d| d.remove_temp::<Option<Rect>>(clicked_cover()).flatten());
+                page.hero = None;
+            }
+            page.flight = page.row.map(|_| morph::Spring::new(0.0));
+        }
+        if morph::still() || self.bloom.content_alpha() <= 0.0 {
+            page.age = 9.0;
+            page.flight = None;
+        }
+        if let Some(f) = &mut page.flight {
+            if !f.step(dt, 1.0) {
+                page.flight = None;
+            }
+        }
+        let shown = morph::ease_out(page.age / 0.24);
+        if shown < 1.0 || page.flight.is_some() {
+            ctx.request_repaint();
+        }
+        shown
+    }
+
+    /// A capa no meio do voo, por cima da página.
+    fn draw_flight(
+        &self,
+        ui: &Ui,
+        covers: &mut theme::CoverCache,
+        fetch_cover: &mut impl FnMut(&Art, u32) -> Option<Pixels>,
+    ) {
+        let p = &self.page;
+        let (Some(f), Some(item), Some(row), Some(hero)) = (p.flight, &p.item, p.row, p.hero) else {
+            return;
+        };
+        let t = if self.detail.is_some() { f.at } else { 1.0 - f.at };
+        let rect = row.lerp_towards(&hero, t);
+        let corner = 4.0 + (theme::RADIUS as f32 - 4.0) * t.clamp(0.0, 1.0);
+        let tex = hero_cover(ui, item, covers, fetch_cover);
+        theme::draw_cover(ui.painter(), rect, tex, matches!(item.kind, Kind::Artist), corner as u8);
+    }
+}
+
+/// Capa grande; enquanto ela não chega, a miniatura da lista serve.
+fn hero_cover<'a>(
+    ui: &Ui,
+    item: &Item,
+    covers: &'a mut theme::CoverCache,
+    fetch_cover: &mut impl FnMut(&Art, u32) -> Option<Pixels>,
+) -> Option<&'a TextureHandle> {
+    let size = if covers.get_or_upload(ui.ctx(), &item.art, 320, || fetch_cover(&item.art, 320)).is_some() { 320 } else { 96 };
+    covers.get_or_upload(ui.ctx(), &item.art, size, || fetch_cover(&item.art, size))
 }
 
 impl Default for LibraryState {
@@ -58,8 +140,10 @@ impl Default for LibraryState {
             focus_search: false,
             detail: None,
             added_feedback: None,
-            slide_t: 0.0,
+            bloom: morph::Bloom::default(),
             last_rect: None,
+            by_search: false,
+            page: Page::default(),
         }
     }
 }
@@ -125,49 +209,42 @@ pub fn show(
     ctx: &egui::Context,
     state: &mut LibraryState,
     data: &LibraryData<'_>,
+    from: Option<Rect>,
     covers: &mut theme::CoverCache,
     mut fetch_cover: impl FnMut(&Art, u32) -> Option<Pixels>,
     actions: &mut Vec<LibraryAction>,
 ) -> f32 {
-    let target = if state.open { 1.0 } else { 0.0 };
-    let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.05);
-    if (state.slide_t - target).abs() > 0.005 {
-        let rate = 1.0 - (-dt * 14.0).exp();
-        state.slide_t += (target - state.slide_t) * rate;
-        if (state.slide_t - target).abs() <= 0.005 {
-            state.slide_t = target;
-        } else {
-            ctx.request_repaint();
-        }
-    } else {
-        state.slide_t = target;
+    state.bloom.tick(ctx, state.open);
+    let turned = state.turn_page(ctx);
+    if !state.open {
+        state.by_search = false;
     }
-
-    if state.slide_t <= 0.005 {
+    if !state.bloom.visible() {
         state.last_rect = None;
-        return 0.0;
+        return inset(ctx) * state.bloom.side;
     }
 
     let screen = ctx.viewport_rect();
     let panel_w = (screen.width() - 24.0).clamp(300.0, 384.0);
     let margin = 12.0;
-    let shown_x = screen.right() - panel_w - margin;
-    let hidden_x = screen.right() + 16.0;
-    let x = hidden_x + (shown_x - hidden_x) * state.slide_t;
+    let x = screen.right() - panel_w - margin;
     let rect = Rect::from_min_size(
         pos2(x.round(), screen.top() + margin),
         vec2(panel_w, (screen.height() - margin * 2.0).max(240.0)),
     );
-    state.last_rect = Some(rect);
+    state.last_rect = state.open.then_some(rect);
+    let bloom = state.bloom;
 
-    Area::new(Id::unique("discko_library"))
+    let area = Area::new(Id::unique("discko_library"))
         .order(Order::Middle)
         .fade_in(false)
         .fixed_pos(rect.min)
+        .interactable(state.open)
         .show(ctx, |ui| {
             ui.set_min_size(rect.size());
             ui.set_max_size(rect.size());
             ui.set_clip_rect(rect);
+            ui.multiply_opacity(bloom.alpha());
 
             let cr = CornerRadius::same(theme::RADIUS);
             let painter = ui.painter();
@@ -182,15 +259,27 @@ pub fn show(
 
             let inner = rect.shrink2(vec2(14.0, 14.0));
             ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
-                if let Some(playlist) = state.detail.clone() {
-                    show_detail(ui, state, &playlist, data, covers, &mut fetch_cover, actions);
-                } else {
-                    show_root(ui, state, data, covers, &mut fetch_cover, actions);
-                }
+                ui.multiply_opacity(bloom.content_alpha());
+                ui.scope(|ui| {
+                    ui.multiply_opacity(turned);
+                    if let Some(playlist) = state.detail.clone() {
+                        show_detail(ui, state, &playlist, data, covers, &mut fetch_cover, actions);
+                    } else {
+                        show_root(ui, state, data, covers, &mut fetch_cover, actions);
+                    }
+                });
+                state.draw_flight(ui, covers, &mut fetch_cover);
             });
         });
 
-    (panel_w + margin * 2.0) * state.slide_t
+    bloom.place(ctx, area.response.layer_id, rect, from);
+
+    inset(ctx) * bloom.side
+}
+
+/// Espaço que o painel ocupa à direita.
+fn inset(ctx: &egui::Context) -> f32 {
+    (ctx.viewport_rect().width() - 24.0).clamp(300.0, 384.0) + 24.0
 }
 
 fn show_root(
@@ -204,7 +293,7 @@ fn show_root(
     // Cabeçalho
     ui.horizontal(|ui| {
         ui.label(
-            egui::RichText::new("Biblioteca")
+            egui::RichText::new(tr("Biblioteca"))
                 .font(fonts::bold(20.0))
                 .color(theme::TEXT_PRIMARY),
         );
@@ -259,7 +348,7 @@ fn show_root(
                 .font(fonts::regular(13.5))
                 .text_color(theme::TEXT_PRIMARY)
                 .hint_text(
-                    egui::RichText::new("Buscar músicas, artistas ou playlists")
+                    egui::RichText::new(tr("Buscar músicas, artistas ou playlists"))
                         .font(fonts::regular(13.5))
                         .color(theme::TEXT_MUTED),
                 )
@@ -373,7 +462,7 @@ fn show_root(
             }
             if let Some(track) = &data.now.track {
                 ui.label(
-                    egui::RichText::new("TOCANDO AGORA")
+                    egui::RichText::new(tr("TOCANDO AGORA"))
                         .font(fonts::bold(11.0))
                         .color(theme::TEXT_SECONDARY),
                 );
@@ -400,7 +489,7 @@ fn show_root(
                 );
                 ui.add_space(10.0);
                 ui.label(
-                    egui::RichText::new("A SEGUIR")
+                    egui::RichText::new(tr("A SEGUIR"))
                         .font(fonts::bold(11.0))
                         .color(theme::TEXT_SECONDARY),
                 );
@@ -490,7 +579,7 @@ fn show_search_results(
             .collect();
         if !local.is_empty() {
             ui.label(
-                egui::RichText::new("NOS SEUS RECENTES")
+                egui::RichText::new(tr("NOS SEUS RECENTES"))
                     .font(fonts::bold(11.0))
                     .color(theme::TEXT_SECONDARY),
             );
@@ -604,7 +693,7 @@ fn show_detail(
             LibraryTab::Recents => "Recentes",
         };
         ui.label(
-            egui::RichText::new(parent)
+            egui::RichText::new(tr(parent))
                 .font(fonts::semibold(13.5))
                 .color(theme::TEXT_SECONDARY),
         );
@@ -624,18 +713,19 @@ fn show_detail(
     let w = ui.available_width();
     let (hero_cover_rect, _) = ui.allocate_exact_size(vec2(w, cover_s), Sense::hover());
     let art_rect = Rect::from_center_size(hero_cover_rect.center(), vec2(cover_s, cover_s));
-    let tex = covers.get_or_upload(ui.ctx(), &playlist.art, 320, || {
-        fetch_cover(&playlist.art, 320)
-    });
-    ui.painter()
-        .add(theme::bar_shadow().as_shape(art_rect, CornerRadius::same(theme::RADIUS)));
-    theme::draw_cover(
-        ui.painter(),
-        art_rect,
-        tex,
-        matches!(playlist.kind, Kind::Artist),
-        theme::RADIUS,
-    );
+    state.page.hero = Some(art_rect);
+    if state.page.flight.is_none() {
+        let tex = hero_cover(ui, playlist, covers, fetch_cover);
+        ui.painter()
+            .add(theme::bar_shadow().as_shape(art_rect, CornerRadius::same(theme::RADIUS)));
+        theme::draw_cover(
+            ui.painter(),
+            art_rect,
+            tex,
+            matches!(playlist.kind, Kind::Artist),
+            theme::RADIUS,
+        );
+    }
 
     ui.add_space(10.0);
     ui.vertical_centered(|ui| {
@@ -758,11 +848,13 @@ fn show_virtual_list(
     mut on_event: impl FnMut(RowEvent),
 ) {
     let row_h = 56.0;
+    let since = morph::seen_for(ui.ctx(), Id::unique(("list", &id_salt)));
     ScrollArea::vertical()
         .id_salt(id_salt)
         .auto_shrink([false, false])
         .show_rows(ui, row_h, items.len(), |ui, range| {
             ui.spacing_mut().item_spacing.y = 2.0;
+            let first = range.start;
             for idx in range {
                 let item = &items[idx];
                 let playing = !current_key.is_empty() && item.uri == current_key;
@@ -771,7 +863,7 @@ fn show_virtual_list(
                     .map(|(u, t)| u == &item.uri && t.elapsed() < Duration::from_secs(2))
                     .unwrap_or(false);
 
-                let hit = draw_item_row(
+                let hit = morph::cascade(ui, since, idx - first, |ui| draw_item_row(
                     ui,
                     Id::unique(("row", idx, &item.uri)),
                     item,
@@ -781,7 +873,7 @@ fn show_virtual_list(
                     show_duration || item.duration_ms > 0,
                     covers,
                     fetch_cover,
-                );
+                ));
                 match hit {
                     RowHit::None => {}
                     RowHit::Row => on_event(RowEvent::Primary(idx)),
@@ -950,6 +1042,7 @@ fn draw_item_row(
             .interact_pointer_pos()
             .map(|p| cover_rect.expand(4.0).contains(p))
             .unwrap_or(false);
+        ui.ctx().data_mut(|d| d.insert_temp(clicked_cover(), Some(cover_rect)));
         hit = if on_cover { RowHit::Cover } else { RowHit::Row };
     }
     hit
@@ -983,13 +1076,13 @@ fn show_login_empty(
                 );
                 ui.add_space(12.0);
                 ui.label(
-                    egui::RichText::new(title)
+                    egui::RichText::new(tr(title))
                         .font(fonts::bold(16.0))
                         .color(theme::TEXT_PRIMARY),
                 );
                 ui.add_space(6.0);
                 ui.label(
-                    egui::RichText::new(body)
+                    egui::RichText::new(tr(body))
                         .font(fonts::regular(13.0))
                         .color(theme::TEXT_SECONDARY),
                 );
@@ -998,7 +1091,7 @@ fn show_login_empty(
                 match login {
                     Login::Waiting => {
                         ui.label(
-                            egui::RichText::new("Aguardando autorização no navegador…")
+                            egui::RichText::new(tr("Aguardando autorização no navegador…"))
                                 .font(fonts::semibold(12.5))
                                 .color(theme::ACCENT),
                         );
@@ -1011,7 +1104,7 @@ fn show_login_empty(
                     }
                     Login::Failed(msg) => {
                         ui.label(
-                            egui::RichText::new(msg)
+                            egui::RichText::new(tr(msg))
                                 .font(fonts::regular(12.5))
                                 .color(theme::DANGER),
                         );
@@ -1045,7 +1138,7 @@ fn show_error_state(ui: &mut Ui, message: &str, on_retry: impl FnOnce()) {
             ui.set_width((ui.available_width()).max(160.0));
             ui.vertical_centered(|ui| {
                 ui.label(
-                    egui::RichText::new(message)
+                    egui::RichText::new(tr(message))
                         .font(fonts::regular(13.5))
                         .color(theme::TEXT_SECONDARY),
                 );
@@ -1063,7 +1156,7 @@ fn show_note_state(ui: &mut Ui, message: &str) {
     ui.add_space(40.0);
     ui.vertical_centered(|ui| {
         ui.label(
-            egui::RichText::new(message)
+            egui::RichText::new(tr(message))
                 .font(fonts::regular(13.5))
                 .color(theme::TEXT_SECONDARY),
         );
