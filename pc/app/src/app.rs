@@ -1,0 +1,1664 @@
+//! Núcleo do aplicativo Discko: integra sala, som, nuvem, barra, biblioteca, ajustes,
+//! abertura, relógio de descanso, atalhos, persistência de janela e modo `--foto`.
+
+use std::path::PathBuf;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
+use std::time::{Duration, Instant};
+
+use base::{Art, Command, Item, Load, Playback, Pixels, Repeat, Track, Verse};
+use egui::{
+    Align2, Area, Color32, ColorImage, CornerRadius, Event, Id, Key, Order, Pos2, Rect, Stroke,
+    TextureHandle, TextureOptions, Vec2, ViewportCommand, pos2, vec2,
+};
+use nuvem::{Cloud, Login};
+use sala::{Act, Room, View};
+use som::{Players, Source};
+
+use crate::{
+    bar::{self, BarAction, BarContext, BarState},
+    clock::{self, LocalTime},
+    fake::FakeData,
+    fonts,
+    library::{self, LibraryAction, LibraryData, LibraryState, LibraryTab},
+    onboarding::{self, OnboardingAction, OnboardingState, Step},
+    settings::{self, MonitorEntry, SettingsAction, SettingsState, SettingsView},
+    theme::{self, CoverCache},
+};
+
+const BAR_HIDE_SECS: f32 = 2.5;
+
+pub struct StartupConfig {
+    pub photo_dir: Option<PathBuf>,
+    pub fake_env: bool,
+    pub activate_flag: Arc<AtomicBool>,
+    pub egui_ctx_slot: Arc<Mutex<Option<egui::Context>>>,
+    pub players: Players,
+    pub cloud: Cloud,
+}
+
+#[derive(Clone, Copy)]
+enum PhotoScene {
+    RoomBar,
+    ThemePopover,
+    LibraryPlaylists,
+    LibraryDetail,
+    LibraryQueue,
+    LibraryDisconnected,
+    LibraryFailed,
+    Settings,
+    OnboardingWelcome,
+    OnboardingSource,
+    OnboardingSpotify,
+    RestClock,
+}
+
+struct PhotoShot {
+    file: String,
+    width: u32,
+    height: u32,
+    scene: PhotoScene,
+}
+
+enum PhotoPhase {
+    Warmup(Instant),
+    Resize(u8),
+    Prepare(u8),
+    WaitCapture(Arc<Mutex<Option<Arc<ColorImage>>>>),
+}
+
+struct PhotoRunner {
+    dir: PathBuf,
+    shots: Vec<PhotoShot>,
+    index: usize,
+    phase: PhotoPhase,
+    last_size: (u32, u32),
+}
+
+impl PhotoRunner {
+    fn new(dir: PathBuf) -> Self {
+        let mut shots = Vec::new();
+
+        // 1440x900: suíte completa de telas
+        let full_scenes = [
+            ("01_sala_barra", PhotoScene::RoomBar),
+            ("02_temas", PhotoScene::ThemePopover),
+            ("03_biblioteca_playlists", PhotoScene::LibraryPlaylists),
+            ("04_biblioteca_playlist_detalhe", PhotoScene::LibraryDetail),
+            ("05_biblioteca_fila", PhotoScene::LibraryQueue),
+            ("06_biblioteca_desconectada", PhotoScene::LibraryDisconnected),
+            ("07_biblioteca_erro", PhotoScene::LibraryFailed),
+            ("08_ajustes", PhotoScene::Settings),
+            ("09_abertura_boasvindas", PhotoScene::OnboardingWelcome),
+            ("10_abertura_apps", PhotoScene::OnboardingSource),
+            ("11_abertura_spotify", PhotoScene::OnboardingSpotify),
+            ("12_relogio", PhotoScene::RestClock),
+        ];
+        for (name, scene) in full_scenes {
+            shots.push(PhotoShot {
+                file: format!("1440x900_{name}.png"),
+                width: 1440,
+                height: 900,
+                scene,
+            });
+        }
+
+        // 1024x640 e 1080x1920: telas-chave responsivas
+        let responsive_scenes = [
+            ("sala_barra", PhotoScene::RoomBar),
+            ("biblioteca_playlists", PhotoScene::LibraryPlaylists),
+            ("biblioteca_detalhe", PhotoScene::LibraryDetail),
+            ("ajustes", PhotoScene::Settings),
+            ("abertura_spotify", PhotoScene::OnboardingSpotify),
+            ("relogio", PhotoScene::RestClock),
+        ];
+        for (w, h) in [(1024u32, 640u32), (1080u32, 1920u32)] {
+            for (name, scene) in responsive_scenes {
+                shots.push(PhotoShot {
+                    file: format!("{w}x{h}_{name}.png"),
+                    width: w,
+                    height: h,
+                    scene,
+                });
+            }
+        }
+
+        Self {
+            dir,
+            shots,
+            index: 0,
+            phase: PhotoPhase::Warmup(Instant::now()),
+            last_size: (0, 0),
+        }
+    }
+}
+
+pub struct DisckoApp {
+    room: Room,
+    players: Players,
+    cloud: Cloud,
+    fake: Option<FakeData>,
+    fake_env: bool,
+    winit_window: Option<Arc<winit::window::Window>>,
+    activate_flag: Arc<AtomicBool>,
+
+    // Preferências
+    theme_id: String,
+    chosen_source: Option<String>,
+    show_lyrics: bool,
+    pinned: bool,
+    start_fullscreen: bool,
+    rest_minutes: u32,
+    fullscreen: bool,
+    saved_monitor: Option<usize>,
+
+    // Estados de interface
+    bar: BarState,
+    library: LibraryState,
+    settings: SettingsState,
+    onboarding: OnboardingState,
+    covers: CoverCache,
+    app_icon_tex: Option<TextureHandle>,
+
+    // Visibilidade da barra, descanso e volume
+    bar_alpha: f32,
+    last_pointer_activity: Instant,
+    last_pointer_pos: Option<Pos2>,
+    last_non_zero_volume: u8,
+    paused_since: Option<Instant>,
+    rest_alpha: f32,
+    rest_forced: bool,
+    last_track_key: String,
+    last_playing: bool,
+
+    // Aviso curto (`nuvem::Cloud::notice`)
+    toast: Option<(String, Instant)>,
+
+    // Persistência de janela (evita gravar a cada pixel)
+    last_saved_geom: Option<(i32, i32, u32, u32, bool)>,
+    pending_geom_save: Option<Instant>,
+    applied_initial_monitor: bool,
+
+    // Captura automatizada (`--foto`)
+    photo: Option<PhotoRunner>,
+}
+
+impl DisckoApp {
+    pub fn new(cc: &eframe::CreationContext<'_>, cfg: StartupConfig) -> Self {
+        fonts::install(&cc.egui_ctx);
+        theme::configure_style(&cc.egui_ctx);
+
+        if let Ok(mut slot) = cfg.egui_ctx_slot.lock() {
+            *slot = Some(cc.egui_ctx.clone());
+        }
+
+        let app_icon_tex = load_embedded_icon_texture(&cc.egui_ctx);
+        let winit_window = cc.winit_window().cloned();
+
+        let theme_id = cfg
+            .cloud
+            .pref("tema")
+            .filter(|t| sala::THEMES.iter().any(|x| x.id == t))
+            .unwrap_or_else(|| "auto".into());
+        let chosen_source = cfg
+            .cloud
+            .pref("fonte")
+            .filter(|s| !s.is_empty() && s != "auto");
+        if let Some(ref src) = chosen_source {
+            cfg.players.choose(Some(src.clone()));
+        }
+        let show_lyrics = cfg.cloud.pref("letra").as_deref() == Some("1");
+        let pinned = cfg.cloud.pref("barra_fixa").as_deref() == Some("1");
+        let start_fullscreen = cfg.cloud.pref("abrir_tela_cheia").as_deref() == Some("1");
+        let rest_minutes = cfg
+            .cloud
+            .pref("descanso_min")
+            .and_then(|s| s.parse::<u32>().ok())
+            .unwrap_or(10);
+        let saved_monitor = cfg
+            .cloud
+            .pref("win_mon")
+            .and_then(|s| s.parse::<usize>().ok());
+        let saw_onboarding = cfg.cloud.pref("abertura_vista").as_deref() == Some("1");
+
+        let is_photo = cfg.photo_dir.is_some();
+        let photo = cfg.photo_dir.map(PhotoRunner::new);
+        let fake = if is_photo || (cfg.fake_env && cfg!(debug_assertions)) {
+            Some(FakeData::new())
+        } else {
+            None
+        };
+
+        let mut onboarding = OnboardingState::default();
+        onboarding.selected_source = chosen_source.clone();
+        if !is_photo && !saw_onboarding && !cfg.fake_env {
+            onboarding.active = true;
+            onboarding.step = Step::Welcome;
+        }
+
+        let initial_full = !is_photo
+            && (start_fullscreen || cfg.cloud.pref("win_full").as_deref() == Some("1"));
+
+        Self {
+            room: Room::default(),
+            players: cfg.players,
+            cloud: cfg.cloud,
+            fake,
+            fake_env: cfg.fake_env,
+            winit_window,
+            activate_flag: cfg.activate_flag,
+
+            theme_id,
+            chosen_source,
+            show_lyrics,
+            pinned,
+            start_fullscreen,
+            rest_minutes,
+            fullscreen: initial_full,
+            saved_monitor,
+
+            bar: BarState::default(),
+            library: LibraryState::default(),
+            settings: SettingsState::default(),
+            onboarding,
+            covers: CoverCache::default(),
+            app_icon_tex,
+
+            bar_alpha: if pinned || is_photo { 1.0 } else { 0.0 },
+            last_pointer_activity: Instant::now(),
+            last_pointer_pos: None,
+            last_non_zero_volume: 65,
+            paused_since: None,
+            rest_alpha: 0.0,
+            rest_forced: false,
+            last_track_key: String::new(),
+            last_playing: false,
+            toast: None,
+
+            last_saved_geom: None,
+            pending_geom_save: None,
+            applied_initial_monitor: false,
+
+            photo,
+        }
+    }
+
+    /// Usa o dublê local no modo `--foto`, ou em `DISCKO_FAKE=1` (debug) apenas enquanto
+    /// `som`/`nuvem` ainda não devolverem dados reais de mentira.
+    fn use_local_fake(&self) -> bool {
+        if self.photo.is_some() {
+            return true;
+        }
+        if self.fake.is_some() && self.fake_env {
+            let real_now = self.players.now();
+            return real_now.track.is_none() && self.players.sources().is_empty();
+        }
+        false
+    }
+
+    fn current_playback(&self) -> Playback {
+        if self.use_local_fake() {
+            if let Some(f) = &self.fake {
+                return f.playback.clone();
+            }
+        }
+        let mut p = self.players.now();
+        // Enquanto a fila pula até a faixa de destino, mostra já ela em 0:00 e esconde as do meio.
+        if let Some(dest) = self.cloud.jumping() {
+            p.track = Some(Track {
+                key: dest.uri,
+                title: dest.title,
+                artist: dest.subtitle,
+                album: dest.album,
+                art: dest.art,
+                duration_ms: dest.duration_ms,
+            });
+            p.position_ms = 0;
+            p.at = Instant::now();
+            p.playing = true;
+            p.can_seek = false;
+        }
+        p
+    }
+
+    fn current_sources(&self) -> Vec<Source> {
+        if self.use_local_fake() {
+            if let Some(f) = &self.fake {
+                return f.sources.clone();
+            }
+        }
+        self.players.sources()
+    }
+
+    fn current_login(&self) -> Login {
+        if self.use_local_fake() {
+            if let Some(f) = &self.fake {
+                return f.login_state();
+            }
+        }
+        self.cloud.login()
+    }
+
+    fn send_player(&mut self, cmd: Command) {
+        if matches!(cmd, Command::PlayPause | Command::Next | Command::Previous) {
+            self.cloud.cancel_jump();
+        }
+        if self.use_local_fake() {
+            if let Some(f) = &mut self.fake {
+                f.send(cmd);
+                return;
+            }
+        }
+        self.players.send(cmd);
+    }
+
+    fn choose_source(&mut self, id: Option<String>) {
+        self.chosen_source = id.clone();
+        self.cloud
+            .set_pref("fonte", id.as_deref().unwrap_or("auto"));
+        if self.use_local_fake() {
+            if let Some(f) = &mut self.fake {
+                f.chosen_source = id;
+                return;
+            }
+        }
+        self.players.choose(id);
+    }
+
+    fn fetch_cover(&self, art: &Art, max: u32) -> Option<Pixels> {
+        if self.use_local_fake() {
+            if let Some(f) = &self.fake {
+                return f.cover(art);
+            }
+        }
+        self.cloud.cover(art, max)
+    }
+
+    fn current_recents(&self) -> Vec<Item> {
+        if self.use_local_fake() {
+            if let Some(f) = &self.fake {
+                return f.recents.clone();
+            }
+        }
+        self.cloud.recents()
+    }
+
+    fn current_lyrics(&self, now: &Playback) -> Vec<Verse> {
+        if !self.show_lyrics {
+            return Vec::new();
+        }
+        if self.use_local_fake() {
+            if let Some(f) = &self.fake {
+                return f.lyrics.clone();
+            }
+        }
+        let Some(track) = &now.track else {
+            return Vec::new();
+        };
+        match self.cloud.lyrics(track) {
+            Load::Ready(v) => v,
+            _ => Vec::new(),
+        }
+    }
+
+    fn wake_bar(&mut self) {
+        self.last_pointer_activity = Instant::now();
+        self.rest_forced = false;
+        if self.paused_since.is_some() {
+            self.paused_since = Some(Instant::now());
+        }
+    }
+
+    fn wake_from_rest(&mut self) {
+        self.rest_forced = false;
+        if self.paused_since.is_some() {
+            self.paused_since = Some(Instant::now());
+        }
+    }
+
+    fn toggle_fullscreen(&mut self, ctx: &egui::Context) {
+        let target = !self.fullscreen;
+        self.set_fullscreen(ctx, target);
+    }
+
+    fn set_fullscreen(&mut self, ctx: &egui::Context, on: bool) {
+        self.fullscreen = on;
+        self.cloud.set_pref("win_full", if on { "1" } else { "0" });
+        if let Some(win) = &self.winit_window {
+            if on {
+                let mon = win.current_monitor();
+                win.set_fullscreen(Some(winit::window::Fullscreen::Borderless(mon)));
+            } else {
+                win.set_fullscreen(None);
+            }
+        } else {
+            ctx.send_viewport_cmd(ViewportCommand::Fullscreen(on));
+        }
+    }
+
+    fn list_monitors(&self) -> Vec<MonitorEntry> {
+        if self.photo.is_some() {
+            return vec![
+                MonitorEntry { index: 0, label: "Monitor 1 (1920×1080)".into(), current: true },
+                MonitorEntry { index: 1, label: "Monitor 2 (2560×1440)".into(), current: false },
+            ];
+        }
+        let Some(win) = &self.winit_window else {
+            return Vec::new();
+        };
+        let current = win.current_monitor();
+        let current_pos = current.as_ref().map(|m| m.position());
+        win.available_monitors()
+            .enumerate()
+            .map(|(i, m)| {
+                let size = m.size();
+                let name = m
+                    .name()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| format!("Monitor {}", i + 1));
+                let short = if name.chars().count() > 16 {
+                    format!("Monitor {}", i + 1)
+                } else {
+                    name
+                };
+                MonitorEntry {
+                    index: i,
+                    label: format!("{short} ({}×{})", size.width, size.height),
+                    current: current_pos == Some(m.position()),
+                }
+            })
+            .collect()
+    }
+
+    fn move_to_monitor(&mut self, ctx: &egui::Context, target_idx: usize) {
+        let Some(win) = &self.winit_window else {
+            return;
+        };
+        let monitors: Vec<_> = win.available_monitors().collect();
+        let Some(mon) = monitors.get(target_idx) else {
+            return;
+        };
+        let pos = mon.position();
+        let size = mon.size();
+        self.saved_monitor = Some(target_idx);
+        self.cloud.set_pref("win_mon", &target_idx.to_string());
+
+        if self.fullscreen {
+            win.set_fullscreen(None);
+            win.set_outer_position(pos);
+            win.set_fullscreen(Some(winit::window::Fullscreen::Borderless(Some(mon.clone()))));
+        } else {
+            let win_size = win.outer_size();
+            let x = pos.x + ((size.width as i32 - win_size.width as i32) / 2).max(0);
+            let y = pos.y + ((size.height as i32 - win_size.height as i32) / 2).max(0);
+            win.set_outer_position(winit::dpi::PhysicalPosition::new(x, y));
+        }
+        ctx.request_repaint();
+    }
+
+    fn next_monitor(&mut self, ctx: &egui::Context) {
+        let mons = self.list_monitors();
+        if mons.len() <= 1 {
+            return;
+        }
+        let cur = mons.iter().position(|m| m.current).unwrap_or(0);
+        let next = (cur + 1) % mons.len();
+        self.move_to_monitor(ctx, next);
+    }
+
+    fn save_window_geometry_if_needed(&mut self, ctx: &egui::Context, force: bool) {
+        if self.photo.is_some() {
+            return;
+        }
+        let Some(win) = &self.winit_window else {
+            return;
+        };
+        if win.is_minimized() == Some(true) {
+            return;
+        }
+        let is_full = win.fullscreen().is_some();
+        self.fullscreen = is_full;
+        if is_full {
+            if force {
+                self.cloud.set_pref("win_full", "1");
+            }
+            return;
+        }
+        let Ok(pos) = win.outer_position() else {
+            return;
+        };
+        let sz = win.inner_size();
+        if sz.width < 320 || sz.height < 240 {
+            return;
+        }
+        let cur = (pos.x, pos.y, sz.width, sz.height, is_full);
+        if self.last_saved_geom != Some(cur) {
+            if force {
+                self.persist_geom(cur);
+            } else if self.pending_geom_save.is_none() {
+                self.pending_geom_save = Some(Instant::now());
+            }
+        }
+        if let Some(t) = self.pending_geom_save {
+            if force || t.elapsed() >= Duration::from_millis(600) {
+                self.persist_geom(cur);
+                self.pending_geom_save = None;
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(600) - t.elapsed());
+            }
+        }
+    }
+
+    fn persist_geom(&mut self, g: (i32, i32, u32, u32, bool)) {
+        self.last_saved_geom = Some(g);
+        let scale = self
+            .winit_window
+            .as_ref()
+            .map(|w| w.scale_factor())
+            .unwrap_or(1.0)
+            .max(0.5);
+        let lw = (g.2 as f64 / scale).round() as u32;
+        let lh = (g.3 as f64 / scale).round() as u32;
+        self.cloud.set_pref("win_x", &g.0.to_string());
+        self.cloud.set_pref("win_y", &g.1.to_string());
+        self.cloud.set_pref("win_w", &lw.to_string());
+        self.cloud.set_pref("win_h", &lh.to_string());
+        self.cloud.set_pref("win_full", if g.4 { "1" } else { "0" });
+        if let Some(mon) = self.list_monitors().iter().find(|m| m.current) {
+            self.cloud.set_pref("win_mon", &mon.index.to_string());
+        }
+    }
+
+    fn handle_shortcuts(&mut self, ctx: &egui::Context, now: &Playback) {
+        let text_focused = ctx.egui_wants_keyboard_input();
+
+        let mut toggle_play = false;
+        let mut next_track = false;
+        let mut prev_track = false;
+        let mut vol_delta: i32 = 0;
+        let mut toggle_full = false;
+        let mut toggle_lyrics = false;
+        let mut toggle_queue = false;
+        let mut open_search = false;
+        let mut toggle_settings = false;
+        let mut pressed_esc = false;
+        let mut any_key = false;
+
+        ctx.input(|i| {
+            for ev in &i.events {
+                if let Event::Key {
+                    key,
+                    pressed: true,
+                    repeat,
+                    modifiers,
+                    ..
+                } = ev
+                {
+                    any_key = true;
+                    let cmd = modifiers.command || modifiers.ctrl;
+                    if *key == Key::Escape && !*repeat {
+                        pressed_esc = true;
+                        continue;
+                    }
+                    if cmd && *key == Key::K && !*repeat {
+                        open_search = true;
+                        continue;
+                    }
+                    if cmd && *key == Key::Comma && !*repeat {
+                        toggle_settings = true;
+                        continue;
+                    }
+                    if *key == Key::F11 && !*repeat {
+                        toggle_full = true;
+                        continue;
+                    }
+                    if text_focused || cmd || modifiers.alt {
+                        continue;
+                    }
+                    match key {
+                        Key::Space if !*repeat => toggle_play = true,
+                        Key::ArrowRight if !*repeat => next_track = true,
+                        Key::ArrowLeft if !*repeat => prev_track = true,
+                        Key::ArrowUp => vol_delta += 5,
+                        Key::ArrowDown => vol_delta -= 5,
+                        Key::F if !*repeat => toggle_full = true,
+                        Key::L if !*repeat => toggle_lyrics = true,
+                        Key::Q if !*repeat => toggle_queue = true,
+                        _ => {}
+                    }
+                }
+            }
+        });
+
+        if any_key && self.rest_alpha > 0.05 {
+            self.wake_from_rest();
+            return;
+        }
+
+        if pressed_esc {
+            if self.bar.theme_popover {
+                self.bar.theme_popover = false;
+            } else if self.settings.open {
+                self.settings.open = false;
+            } else if self.library.back_or_close() {
+                // fechado ou voltou um nível
+            } else if self.onboarding.active {
+                self.onboarding.active = false;
+                self.cloud.set_pref("abertura_vista", "1");
+            } else if self.fullscreen {
+                self.set_fullscreen(ctx, false);
+            }
+            ctx.request_repaint();
+            return;
+        }
+
+        if self.onboarding.active {
+            return;
+        }
+
+        if open_search {
+            self.settings.open = false;
+            self.library.open = true;
+            self.library.detail = None;
+            self.library.focus_search = true;
+            self.wake_bar();
+        }
+        if toggle_settings {
+            self.settings.open = !self.settings.open;
+            if self.settings.open {
+                self.library.open = false;
+            }
+            self.wake_bar();
+        }
+        if toggle_queue {
+            if self.library.open && self.library.tab == LibraryTab::Queue && self.library.detail.is_none() {
+                self.library.open = false;
+            } else {
+                self.settings.open = false;
+                self.library.open = true;
+                self.library.tab = LibraryTab::Queue;
+                self.library.detail = None;
+                self.cloud.refresh_queue();
+            }
+            self.wake_bar();
+        }
+        if toggle_lyrics {
+            self.show_lyrics = !self.show_lyrics;
+            self.cloud.set_pref("letra", if self.show_lyrics { "1" } else { "0" });
+            self.wake_bar();
+        }
+        if toggle_full {
+            self.toggle_fullscreen(ctx);
+        }
+        if toggle_play {
+            self.send_player(Command::PlayPause);
+            self.wake_bar();
+        }
+        if next_track {
+            self.send_player(Command::Next);
+            self.wake_bar();
+        }
+        if prev_track {
+            self.send_player(Command::Previous);
+            self.wake_bar();
+        }
+        if vol_delta != 0 {
+            if let Some(v) = now.volume {
+                let next_v = (v as i32 + vol_delta).clamp(0, 100) as u8;
+                if next_v > 0 {
+                    self.last_non_zero_volume = next_v;
+                }
+                self.send_player(Command::Volume(next_v));
+                self.wake_bar();
+            }
+        }
+    }
+
+    fn apply_photo_scene(&mut self, scene: PhotoScene) {
+        self.onboarding.active = false;
+        self.library.open = false;
+        self.library.slide_t = 0.0;
+        self.library.detail = None;
+        self.library.query.clear();
+        self.library.debounced_query.clear();
+        self.settings.open = false;
+        self.settings.slide_t = 0.0;
+        self.bar.theme_popover = false;
+        self.bar_alpha = 1.0;
+        self.rest_forced = false;
+        self.rest_alpha = 0.0;
+        self.show_lyrics = true;
+        self.pinned = false;
+        self.theme_id = "noite".into();
+
+        if let Some(f) = &mut self.fake {
+            f.force_disconnected = false;
+            f.force_failed_tracks = false;
+            f.playback.playing = true;
+        }
+
+        match scene {
+            PhotoScene::RoomBar => {}
+            PhotoScene::ThemePopover => {
+                self.bar.theme_popover = true;
+            }
+            PhotoScene::LibraryPlaylists => {
+                self.library.open = true;
+                self.library.slide_t = 1.0;
+                self.library.tab = LibraryTab::Playlists;
+            }
+            PhotoScene::LibraryDetail => {
+                self.library.open = true;
+                self.library.slide_t = 1.0;
+                self.library.tab = LibraryTab::Playlists;
+                if let Some(f) = &self.fake {
+                    self.library.detail = f.playlists.first().cloned();
+                }
+            }
+            PhotoScene::LibraryQueue => {
+                self.library.open = true;
+                self.library.slide_t = 1.0;
+                self.library.tab = LibraryTab::Queue;
+            }
+            PhotoScene::LibraryDisconnected => {
+                self.library.open = true;
+                self.library.slide_t = 1.0;
+                self.library.tab = LibraryTab::Playlists;
+                if let Some(f) = &mut self.fake {
+                    f.force_disconnected = true;
+                }
+            }
+            PhotoScene::LibraryFailed => {
+                self.library.open = true;
+                self.library.slide_t = 1.0;
+                self.library.tab = LibraryTab::Playlists;
+                if let Some(f) = &mut self.fake {
+                    f.force_failed_tracks = true;
+                    self.library.detail = f.playlists.first().cloned();
+                }
+            }
+            PhotoScene::Settings => {
+                self.settings.open = true;
+                self.settings.slide_t = 1.0;
+            }
+            PhotoScene::OnboardingWelcome => {
+                self.onboarding.active = true;
+                self.onboarding.step = Step::Welcome;
+                self.bar_alpha = 0.0;
+            }
+            PhotoScene::OnboardingSource => {
+                self.onboarding.active = true;
+                self.onboarding.step = Step::Source;
+                self.onboarding.selected_source = Some("spotify".into());
+                self.bar_alpha = 0.0;
+            }
+            PhotoScene::OnboardingSpotify => {
+                self.onboarding.active = true;
+                self.onboarding.step = Step::Spotify(2);
+                self.bar_alpha = 0.0;
+            }
+            PhotoScene::RestClock => {
+                self.bar_alpha = 0.0;
+                self.rest_forced = true;
+                self.rest_alpha = 1.0;
+                if let Some(f) = &mut self.fake {
+                    f.playback.playing = false;
+                }
+            }
+        }
+    }
+
+    fn step_photo_runner(&mut self, ctx: &egui::Context) {
+        let Some(mut runner) = self.photo.take() else {
+            return;
+        };
+
+        if runner.index >= runner.shots.len() {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+            return;
+        }
+
+        let shot_w = runner.shots[runner.index].width;
+        let shot_h = runner.shots[runner.index].height;
+        let shot_scene = runner.shots[runner.index].scene;
+        let shot_file = runner.shots[runner.index].file.clone();
+
+        match &mut runner.phase {
+            PhotoPhase::Warmup(started) => {
+                if runner.last_size != (shot_w, shot_h) {
+                    runner.last_size = (shot_w, shot_h);
+                    ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(
+                        shot_w as f32,
+                        shot_h as f32,
+                    )));
+                }
+                self.apply_photo_scene(shot_scene);
+                // Dá tempo para o crate `sala` assar a cena de fundo antes da primeira captura
+                let warmup_ms = if cfg!(debug_assertions) { 3600 } else { 1500 };
+                if started.elapsed() >= Duration::from_millis(warmup_ms) {
+                    runner.phase = PhotoPhase::Resize(2);
+                    ctx.request_repaint();
+                } else {
+                    ctx.request_repaint_after(Duration::from_millis(80));
+                }
+            }
+            PhotoPhase::Resize(left) => {
+                if runner.last_size != (shot_w, shot_h) {
+                    runner.last_size = (shot_w, shot_h);
+                    ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(
+                        shot_w as f32,
+                        shot_h as f32,
+                    )));
+                }
+                self.apply_photo_scene(shot_scene);
+                if *left == 0 {
+                    // Se o sistema operacional limitou a altura da janela (ex.: 1080x1920 em tela 1080p),
+                    // ajusta o zoom para caber o layout exato desejado.
+                    let cur = ctx.viewport_rect().size();
+                    if cur.x > 10.0 && cur.y > 10.0 {
+                        let scale = (cur.x / shot_w as f32).min(cur.y / shot_h as f32);
+                        if scale < 0.96 {
+                            ctx.set_zoom_factor(scale.max(0.35));
+                        } else {
+                            ctx.set_zoom_factor(1.0);
+                        }
+                    }
+                    runner.phase = PhotoPhase::Prepare(3);
+                } else {
+                    *left -= 1;
+                }
+                ctx.request_repaint();
+            }
+            PhotoPhase::Prepare(left) => {
+                self.apply_photo_scene(shot_scene);
+                if *left == 0 {
+                    let slot: Arc<Mutex<Option<Arc<ColorImage>>>> = Arc::new(Mutex::new(None));
+                    let slot_cb = Arc::clone(&slot);
+                    let wake = ctx.clone();
+                    ctx.request_screenshot(move |img| {
+                        if let Ok(mut g) = slot_cb.lock() {
+                            *g = Some(img);
+                        }
+                        wake.request_repaint();
+                    });
+                    runner.phase = PhotoPhase::WaitCapture(slot);
+                } else {
+                    *left -= 1;
+                    ctx.request_repaint();
+                }
+            }
+            PhotoPhase::WaitCapture(slot) => {
+                let captured = slot.lock().ok().and_then(|mut g| g.take());
+                if let Some(img) = captured {
+                    let _ = std::fs::create_dir_all(&runner.dir);
+                    let path = runner.dir.join(&shot_file);
+                    let _ = save_color_image_png(&img, &path);
+                    runner.index += 1;
+                    if runner.index >= runner.shots.len() {
+                        ctx.send_viewport_cmd(ViewportCommand::Close);
+                        return;
+                    }
+                    let next = &runner.shots[runner.index];
+                    runner.phase = if runner.last_size == (next.width, next.height) {
+                        PhotoPhase::Prepare(2)
+                    } else {
+                        PhotoPhase::Resize(5)
+                    };
+                    ctx.request_repaint();
+                } else {
+                    ctx.request_repaint_after(Duration::from_millis(30));
+                }
+            }
+        }
+
+        self.photo = Some(runner);
+    }
+}
+
+impl eframe::App for DisckoApp {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.activate_flag.swap(false, Ordering::SeqCst) {
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
+            ctx.request_repaint();
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+
+        // Aplica monitor inicial e tela cheia na primeira exibição
+        if !self.applied_initial_monitor {
+            self.applied_initial_monitor = true;
+            if self.photo.is_none() {
+                if let Some(mon_idx) = self.saved_monitor {
+                    if self.list_monitors().len() > mon_idx {
+                        self.move_to_monitor(&ctx, mon_idx);
+                    }
+                }
+                if self.fullscreen {
+                    self.set_fullscreen(&ctx, true);
+                }
+            }
+        }
+
+        // Janela minimizada ou coberta não desenha (exceto no modo `--foto`)
+        let hidden = ctx.input(|i| {
+            let vp = i.viewport();
+            vp.minimized == Some(true) || vp.occluded == Some(true)
+        });
+        if hidden && self.photo.is_none() {
+            return;
+        }
+
+        // Captura de telas (`--foto`)
+        if self.photo.is_some() {
+            self.step_photo_runner(&ctx);
+        }
+
+        let now = self.current_playback();
+        if let Some(v) = now.volume {
+            if v > 0 {
+                self.last_non_zero_volume = v;
+            }
+        }
+
+        // Notifica `nuvem` com o estado real do player (não o sobrescrito por `jumping`)
+        let raw_now = if self.use_local_fake() {
+            now.clone()
+        } else {
+            self.players.now()
+        };
+        let track_key = raw_now.track.as_ref().map(|t| t.key.clone()).unwrap_or_default();
+        if track_key != self.last_track_key || raw_now.playing != self.last_playing {
+            self.last_track_key = track_key;
+            self.last_playing = raw_now.playing;
+            if !self.use_local_fake() {
+                self.cloud.note(&raw_now);
+                self.cloud.refresh_queue();
+            }
+            if raw_now.playing {
+                self.paused_since = None;
+                self.rest_forced = false;
+            } else {
+                self.paused_since = Some(Instant::now());
+            }
+        } else if !now.playing && self.paused_since.is_none() {
+            self.paused_since = Some(Instant::now());
+        }
+
+        // Aviso curto vindo de `nuvem` (erro ao tocar, enfileirar, etc.)
+        if let Some(msg) = self.cloud.notice() {
+            self.toast = Some((msg, Instant::now()));
+        }
+
+        // Auto-fecha abertura quando login do Spotify concluir
+        if self.onboarding.active
+            && matches!(self.onboarding.step, Step::Spotify(_))
+            && matches!(self.current_login(), Login::On)
+            && self.photo.is_none()
+        {
+            self.onboarding.active = false;
+            self.cloud.set_pref("abertura_vista", "1");
+        }
+
+        // Atalhos de teclado
+        if self.photo.is_none() {
+            self.handle_shortcuts(&ctx, &now);
+        }
+
+        // Detecta movimento/clique do mouse para acordar barra e sair do descanso
+        let (pointer_pos, pointer_pressed, scroll_y) = ctx.input(|i| {
+            let pos = i.pointer.hover_pos().or_else(|| i.pointer.interact_pos());
+            let pressed = i.pointer.any_pressed();
+            let scroll = i.smooth_scroll_delta.y;
+            (pos, pressed, scroll)
+        });
+        let moved = match (pointer_pos, self.last_pointer_pos) {
+            (Some(a), Some(b)) => a.distance(b) > 1.5,
+            (Some(_), None) => true,
+            _ => false,
+        };
+        if moved {
+            self.last_pointer_pos = pointer_pos;
+            if self.photo.is_none() {
+                self.wake_bar();
+            }
+        } else if pointer_pressed && self.photo.is_none() {
+            self.wake_bar();
+        }
+
+        // Scroll na sala muda o volume (fora de painéis/abertura)
+        let pointer_on_panel = pointer_pos
+            .map(|p| {
+                self.library.last_rect.map_or(false, |r| r.contains(p))
+                    || self.settings.last_rect.map_or(false, |r| r.contains(p))
+                    || self.bar.popover_rect.map_or(false, |r| r.contains(p))
+            })
+            .unwrap_or(false);
+        if self.photo.is_none()
+            && !self.onboarding.active
+            && !pointer_on_panel
+            && scroll_y.abs() > 1.5
+        {
+            if let Some(v) = now.volume {
+                let delta = (scroll_y / 12.0).round() as i32;
+                let step = if delta == 0 {
+                    if scroll_y > 0.0 { 2 } else { -2 }
+                } else {
+                    delta.clamp(-8, 8)
+                };
+                let next_v = (v as i32 + step).clamp(0, 100) as u8;
+                if next_v != v {
+                    if next_v > 0 {
+                        self.last_non_zero_volume = next_v;
+                    }
+                    self.send_player(Command::Volume(next_v));
+                    self.wake_bar();
+                }
+            }
+        }
+
+        // Clique na sala fecha popovers ou painéis abertos
+        let pointer_on_bar = pointer_pos
+            .map(|p| self.bar.last_rect.map_or(false, |r| r.contains(p)))
+            .unwrap_or(false);
+        if self.photo.is_none()
+            && pointer_pressed
+            && !self.onboarding.active
+            && !pointer_on_panel
+            && !pointer_on_bar
+        {
+            if self.bar.theme_popover {
+                self.bar.theme_popover = false;
+            } else if self.settings.open {
+                self.settings.open = false;
+            } else if self.library.open {
+                self.library.open = false;
+            }
+        }
+
+        // 1. Camada da sala (ocupa a janela inteira)
+        let full_rect = ui.max_rect();
+        ui.painter()
+            .rect_filled(full_rect, 0.0, Color32::from_rgb(0x0B, 0x0F, 0x10));
+
+        let cover = now
+            .track
+            .as_ref()
+            .and_then(|t| self.fetch_cover(&t.art, 600));
+        let recents = self.current_recents();
+        let shelf: Vec<(Item, Option<Pixels>)> = recents
+            .iter()
+            .take(8)
+            .cloned()
+            .map(|item| {
+                let px = self.fetch_cover(&item.art, 256);
+                (item, px)
+            })
+            .collect();
+        let verses = self.current_lyrics(&now);
+
+        let room_act = {
+            let view = View {
+                now: &now,
+                cover,
+                shelf: &shelf,
+                theme: &self.theme_id,
+                verses: &verses,
+            };
+            self.room.show(ui, &view)
+        };
+
+        if self.photo.is_none() && !self.onboarding.active && !pointer_on_panel && !pointer_on_bar {
+            match room_act {
+                Act::None => {}
+                Act::Shelf(idx) => {
+                    if let Some((item, _)) = shelf.get(idx) {
+                        if !item.uri.is_empty() {
+                            self.cloud.cancel_jump();
+                            if self.use_local_fake() {
+                                if let Some(f) = &mut self.fake {
+                                    f.play_item(item);
+                                }
+                            } else {
+                                self.cloud.play(&item.uri, "");
+                            }
+                        }
+                    }
+                }
+                Act::Seek(ms) => self.send_player(Command::Seek(ms)),
+                Act::Title | Act::Artist | Act::Album => self.send_player(Command::Open),
+            }
+        }
+
+        // 2. Relógio de descanso (quando a música fica parada pelo tempo configurado)
+        let rest_target = if self.photo.is_some() {
+            if self.rest_forced { 1.0 } else { 0.0 }
+        } else if self.rest_forced {
+            1.0
+        } else if self.rest_minutes > 0 && !now.playing && !self.onboarding.active && !self.library.open && !self.settings.open {
+            if let Some(since) = self.paused_since {
+                let wait = Duration::from_secs(self.rest_minutes as u64 * 60);
+                if since.elapsed() >= wait {
+                    1.0
+                } else {
+                    ctx.request_repaint_after(wait - since.elapsed());
+                    0.0
+                }
+            } else {
+                0.0
+            }
+        } else {
+            0.0
+        };
+
+        let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.05);
+        if self.photo.is_none() {
+            if (self.rest_alpha - rest_target).abs() > 0.005 {
+                let speed = if rest_target > self.rest_alpha { 3.2 } else { 10.0 };
+                self.rest_alpha += (rest_target - self.rest_alpha) * (1.0 - (-dt * speed).exp());
+                if (self.rest_alpha - rest_target).abs() <= 0.005 {
+                    self.rest_alpha = rest_target;
+                } else {
+                    ctx.request_repaint();
+                }
+            } else {
+                self.rest_alpha = rest_target;
+            }
+        }
+
+        if self.rest_alpha > 0.01 {
+            let time = if self.photo.is_some() {
+                LocalTime {
+                    hour: 21,
+                    minute: 45,
+                    second: 0,
+                    weekday: 3,
+                    day: 30,
+                    month: 12,
+                }
+            } else {
+                let t = LocalTime::now();
+                ctx.request_repaint_after(Duration::from_secs(t.secs_until_next_minute()));
+                t
+            };
+            let paused_hint = now
+                .track
+                .as_ref()
+                .map(|t| (t.title.as_str(), t.artist.as_str()));
+            clock::draw_rest_clock(ui, full_rect, time, paused_hint, self.rest_alpha);
+            if self.rest_alpha > 0.5 && self.photo.is_none() {
+                return;
+            }
+        }
+
+        // 3. Painel lateral da Biblioteca
+        if let Some(delay) = self.library.tick_debounce() {
+            ctx.request_repaint_after(delay);
+        }
+        let mut lib_actions = Vec::new();
+        let lib_inset = if self.library.open || self.library.slide_t > 0.005 {
+            let login = self.current_login();
+            let playlists = if self.use_local_fake() {
+                Load::Ready(self.fake.as_ref().map_or(vec![], |f| f.playlists.clone()))
+            } else {
+                self.cloud.playlists()
+            };
+            let queue = if self.use_local_fake() {
+                Load::Ready(self.fake.as_ref().map_or(vec![], |f| f.queue.clone()))
+            } else {
+                self.cloud.queue()
+            };
+            let detail_tracks = self.library.detail.as_ref().map(|d| {
+                if self.use_local_fake() {
+                    self.fake
+                        .as_ref()
+                        .map_or(Load::Loading, |f| f.tracks(&d.uri))
+                } else {
+                    self.cloud.tracks(&d.uri)
+                }
+            });
+            let search_results = if !self.library.debounced_query.is_empty() {
+                if self.use_local_fake() {
+                    Some(
+                        self.fake
+                            .as_ref()
+                            .map_or(Load::Loading, |f| f.search(&self.library.debounced_query)),
+                    )
+                } else {
+                    Some(self.cloud.search(&self.library.debounced_query))
+                }
+            } else {
+                None
+            };
+
+            let data = LibraryData {
+                now: &now,
+                login,
+                playlists,
+                queue,
+                recents,
+                detail_tracks,
+                search_results,
+            };
+            let use_fake = self.use_local_fake();
+            let fake_ref = self.fake.as_ref();
+            let cloud_ref = &self.cloud;
+            library::show(
+                &ctx,
+                &mut self.library,
+                &data,
+                &mut self.covers,
+                |art, max| {
+                    if use_fake {
+                        fake_ref.and_then(|f| f.cover(art))
+                    } else {
+                        cloud_ref.cover(art, max)
+                    }
+                },
+                &mut lib_actions,
+            )
+        } else {
+            0.0
+        };
+
+        for act in lib_actions {
+            match act {
+                LibraryAction::Close => self.library.open = false,
+                LibraryAction::ConnectSpotify => {
+                    self.library.open = false;
+                    self.onboarding.active = true;
+                    self.onboarding.step = Step::Spotify(1);
+                }
+                LibraryAction::CancelConnect => {
+                    self.cloud.disconnect();
+                }
+                LibraryAction::PlayTrack { uri, context } => {
+                    self.cloud.cancel_jump();
+                    if self.use_local_fake() {
+                        if let Some(f) = &mut self.fake {
+                            f.send(Command::Play(uri));
+                        }
+                    } else {
+                        self.cloud.play(&uri, &context);
+                    }
+                }
+                LibraryAction::PlayPlaylist { uri, shuffle } => {
+                    self.cloud.cancel_jump();
+                    self.send_player(Command::Shuffle(shuffle));
+                    if self.use_local_fake() {
+                        if let Some(f) = &mut self.fake {
+                            if let Some(first) = f.playlist_tracks.first().cloned() {
+                                f.play_item(&first);
+                            }
+                        }
+                    } else {
+                        self.cloud.play(&uri, "");
+                    }
+                }
+                LibraryAction::PlayFromQueue(idx) => {
+                    if self.use_local_fake() {
+                        if let Some(f) = &mut self.fake {
+                            if let Some(item) = f.queue.get(idx).cloned() {
+                                f.play_item(&item);
+                            }
+                        }
+                    } else {
+                        self.cloud.play_from_queue(idx);
+                    }
+                }
+                LibraryAction::Enqueue(uri) => {
+                    if !self.use_local_fake() {
+                        self.cloud.enqueue(&uri);
+                    }
+                    ctx.request_repaint_after(Duration::from_secs(2));
+                }
+                LibraryAction::RetryPlaylists | LibraryAction::RetryQueue => {
+                    if let Some(f) = &mut self.fake {
+                        f.force_failed_tracks = false;
+                    }
+                    self.cloud.refresh_queue();
+                    ctx.request_repaint();
+                }
+                LibraryAction::RetryTracks | LibraryAction::RetrySearch => {
+                    if let Some(f) = &mut self.fake {
+                        f.force_failed_tracks = false;
+                    }
+                    ctx.request_repaint();
+                }
+            }
+        }
+
+        // 4. Painel lateral de Ajustes
+        let mut set_actions = Vec::new();
+        let monitors = self.list_monitors();
+        let sources = self.current_sources();
+        let login = self.current_login();
+        let set_inset = if self.settings.open || self.settings.slide_t > 0.005 {
+            let sview = SettingsView {
+                theme_id: &self.theme_id,
+                chosen_source: self.chosen_source.as_deref(),
+                sources: &sources,
+                show_lyrics: self.show_lyrics,
+                rest_minutes: self.rest_minutes,
+                pinned: self.pinned,
+                start_fullscreen: self.start_fullscreen,
+                monitors: &monitors,
+                login: &login,
+            };
+            settings::show(&ctx, &mut self.settings, &sview, &mut set_actions)
+        } else {
+            0.0
+        };
+
+        for act in set_actions {
+            match act {
+                SettingsAction::Close => self.settings.open = false,
+                SettingsAction::SelectTheme(id) => {
+                    self.theme_id = id.to_string();
+                    self.cloud.set_pref("tema", id);
+                }
+                SettingsAction::SelectSource(id) => self.choose_source(id),
+                SettingsAction::SetLyrics(on) => {
+                    self.show_lyrics = on;
+                    self.cloud.set_pref("letra", if on { "1" } else { "0" });
+                }
+                SettingsAction::SetRestMinutes(m) => {
+                    self.rest_minutes = m;
+                    self.cloud.set_pref("descanso_min", &m.to_string());
+                }
+                SettingsAction::SetPinned(on) => {
+                    self.pinned = on;
+                    self.cloud.set_pref("barra_fixa", if on { "1" } else { "0" });
+                }
+                SettingsAction::SetStartFullscreen(on) => {
+                    self.start_fullscreen = on;
+                    self.cloud
+                        .set_pref("abrir_tela_cheia", if on { "1" } else { "0" });
+                }
+                SettingsAction::SelectMonitor(idx) => self.move_to_monitor(&ctx, idx),
+                SettingsAction::NextMonitor => self.next_monitor(&ctx),
+                SettingsAction::ConnectSpotify => {
+                    self.settings.open = false;
+                    self.onboarding.active = true;
+                    self.onboarding.step = Step::Spotify(1);
+                }
+                SettingsAction::DisconnectSpotify => {
+                    if let Some(f) = &mut self.fake {
+                        f.force_disconnected = true;
+                    }
+                    self.cloud.disconnect();
+                }
+                SettingsAction::ReplayOnboarding => {
+                    self.settings.open = false;
+                    self.onboarding.active = true;
+                    self.onboarding.step = Step::Welcome;
+                }
+                SettingsAction::PreviewRestClock => {
+                    self.settings.open = false;
+                    self.rest_forced = true;
+                }
+            }
+        }
+
+        // 5. Visibilidade e fade da Barra de controle embaixo
+        let keep_bar_alive = self.pinned
+            || self.library.open
+            || self.settings.open
+            || self.bar.theme_popover
+            || self.bar.dragging_seek.is_some()
+            || self.bar.dragging_volume.is_some()
+            || pointer_on_bar;
+
+        let bar_target = if self.photo.is_some() {
+            self.bar_alpha
+        } else if self.onboarding.active || self.rest_alpha > 0.2 {
+            0.0
+        } else if keep_bar_alive {
+            1.0
+        } else {
+            let elapsed = self.last_pointer_activity.elapsed().as_secs_f32();
+            if elapsed < BAR_HIDE_SECS {
+                let rem = Duration::from_secs_f32((BAR_HIDE_SECS - elapsed).max(0.05));
+                ctx.request_repaint_after(rem);
+                1.0
+            } else {
+                0.0
+            }
+        };
+
+        if self.photo.is_none() {
+            if (self.bar_alpha - bar_target).abs() > 0.008 {
+                let speed = if bar_target > self.bar_alpha { 14.0 } else { 7.5 };
+                self.bar_alpha += (bar_target - self.bar_alpha) * (1.0 - (-dt * speed).exp());
+                if (self.bar_alpha - bar_target).abs() <= 0.008 {
+                    self.bar_alpha = bar_target;
+                } else {
+                    ctx.request_repaint();
+                }
+            } else {
+                self.bar_alpha = bar_target;
+            }
+        }
+
+        // Só atualiza o relógio do progresso da barra enquanto ela estiver visível e tocando
+        if self.photo.is_none() && self.bar_alpha > 0.05 && now.playing {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
+
+        let right_inset = lib_inset.max(set_inset);
+        // Em telas largas, centraliza a barra no espaço livre à esquerda do painel lateral
+        let effective_right_inset = if full_rect.width() - right_inset >= 560.0 {
+            right_inset
+        } else {
+            0.0
+        };
+
+        let mut bar_actions = Vec::new();
+        let bc = BarContext {
+            now: &now,
+            theme_id: &self.theme_id,
+            show_lyrics: self.show_lyrics,
+            pinned: self.pinned,
+            fullscreen: self.fullscreen,
+            library_open: self.library.open,
+            settings_open: self.settings.open,
+            multi_monitor: monitors.len() > 1,
+            right_inset: effective_right_inset,
+            alpha: self.bar_alpha,
+        };
+        bar::show(&ctx, &mut self.bar, &bc, &mut bar_actions);
+
+        for act in bar_actions {
+            self.wake_bar();
+            match act {
+                BarAction::PlayPause => self.send_player(Command::PlayPause),
+                BarAction::Previous => self.send_player(Command::Previous),
+                BarAction::Next => self.send_player(Command::Next),
+                BarAction::Seek(ms) => self.send_player(Command::Seek(ms)),
+                BarAction::Volume(v) => {
+                    if v > 0 {
+                        self.last_non_zero_volume = v;
+                    }
+                    self.send_player(Command::Volume(v));
+                }
+                BarAction::ToggleMute => {
+                    let cur = now.volume.unwrap_or(50);
+                    let target = if cur > 0 {
+                        0
+                    } else {
+                        self.last_non_zero_volume.max(25)
+                    };
+                    self.send_player(Command::Volume(target));
+                }
+                BarAction::ToggleShuffle => {
+                    let cur = now.shuffle.unwrap_or(false);
+                    self.send_player(Command::Shuffle(!cur));
+                }
+                BarAction::CycleRepeat => {
+                    let next = match now.repeat.unwrap_or(Repeat::Off) {
+                        Repeat::Off => Repeat::All,
+                        Repeat::All => Repeat::One,
+                        Repeat::One => Repeat::Off,
+                    };
+                    self.send_player(Command::Repeat(next));
+                }
+                BarAction::ToggleLyrics => {
+                    self.show_lyrics = !self.show_lyrics;
+                    self.cloud
+                        .set_pref("letra", if self.show_lyrics { "1" } else { "0" });
+                }
+                BarAction::SelectTheme(id) => {
+                    self.theme_id = id.to_string();
+                    self.cloud.set_pref("tema", id);
+                }
+                BarAction::NextMonitor => self.next_monitor(&ctx),
+                BarAction::ToggleFullscreen => self.toggle_fullscreen(&ctx),
+                BarAction::TogglePin => {
+                    self.pinned = !self.pinned;
+                    self.cloud
+                        .set_pref("barra_fixa", if self.pinned { "1" } else { "0" });
+                }
+                BarAction::OpenSearch => {
+                    self.settings.open = false;
+                    self.library.open = true;
+                    self.library.detail = None;
+                    self.library.focus_search = true;
+                }
+                BarAction::ToggleLibrary => {
+                    self.library.open = !self.library.open;
+                    if self.library.open {
+                        self.settings.open = false;
+                        self.cloud.refresh_queue();
+                    }
+                }
+                BarAction::ToggleSettings => {
+                    self.settings.open = !self.settings.open;
+                    if self.settings.open {
+                        self.library.open = false;
+                    }
+                }
+            }
+        }
+
+        // 6. Abertura (primeira vez ou conexão com o Spotify)
+        let mut onb_actions = Vec::new();
+        onboarding::show(
+            &ctx,
+            &mut self.onboarding,
+            &sources,
+            self.cloud.redirect(),
+            &login,
+            self.app_icon_tex.as_ref(),
+            &mut onb_actions,
+        );
+        for act in onb_actions {
+            match act {
+                OnboardingAction::ChooseSource(id) => self.choose_source(id),
+                OnboardingAction::ConnectSpotify(cid) => {
+                    if let Some(f) = &mut self.fake {
+                        f.force_disconnected = false;
+                        f.login = Login::On;
+                    }
+                    self.cloud.connect(&cid);
+                }
+                OnboardingAction::Finish => {
+                    self.onboarding.active = false;
+                    self.cloud.set_pref("abertura_vista", "1");
+                }
+            }
+        }
+
+        // 7. Aviso curto (toast vindo de `cloud.notice()`)
+        if let Some((msg, shown_at)) = &self.toast {
+            let total = Duration::from_secs(4);
+            let elapsed = shown_at.elapsed();
+            if elapsed >= total {
+                self.toast = None;
+            } else {
+                let rem = total - elapsed;
+                let alpha = if rem < Duration::from_millis(350) {
+                    rem.as_secs_f32() / 0.35
+                } else {
+                    1.0
+                };
+                if rem < Duration::from_millis(350) {
+                    ctx.request_repaint();
+                } else {
+                    ctx.request_repaint_after(rem - Duration::from_millis(350));
+                }
+                draw_toast(&ctx, msg, alpha);
+            }
+        }
+
+        // Salva posição/tamanho da janela quando estabilizar
+        self.save_window_geometry_if_needed(&ctx, false);
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if let Some(win) = &self.winit_window {
+            if let (Ok(pos), sz) = (win.outer_position(), win.inner_size()) {
+                let is_full = win.fullscreen().is_some();
+                if sz.width >= 320 && sz.height >= 240 && !is_full {
+                    self.persist_geom((pos.x, pos.y, sz.width, sz.height, false));
+                } else {
+                    self.cloud
+                        .set_pref("win_full", if is_full { "1" } else { "0" });
+                }
+            }
+        }
+    }
+}
+
+fn draw_toast(ctx: &egui::Context, msg: &str, alpha: f32) {
+    Area::new(Id::unique("discko_toast"))
+        .order(Order::Tooltip)
+        .fade_in(false)
+        .anchor(Align2::CENTER_TOP, vec2(0.0, 20.0))
+        .interactable(false)
+        .show(ctx, |ui| {
+            ui.multiply_opacity(alpha.clamp(0.0, 1.0));
+            egui::Frame::NONE
+                .fill(theme::BG_HIGHLIGHT)
+                .corner_radius(CornerRadius::same(theme::RADIUS))
+                .stroke(Stroke::new(1.0, Color32::from_rgb(0x3D, 0x3D, 0x3D)))
+                .shadow(theme::bar_shadow())
+                .inner_margin(egui::Margin::symmetric(16, 10))
+                .show(ui, |ui| {
+                    ui.label(
+                        egui::RichText::new(msg)
+                            .font(fonts::semibold(13.0))
+                            .color(theme::TEXT_PRIMARY),
+                    );
+                });
+        });
+}
+
+fn load_embedded_icon_texture(ctx: &egui::Context) -> Option<TextureHandle> {
+    let bytes = include_bytes!("../recursos/discko.png");
+    let img = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let (w, h) = img.dimensions();
+    let color = ColorImage::from_rgba_unmultiplied([w as usize, h as usize], img.as_raw());
+    Some(ctx.load_texture("discko_app_icon", color, TextureOptions::LINEAR))
+}
+
+fn save_color_image_png(img: &ColorImage, path: &std::path::Path) -> Result<(), String> {
+    let [w, h] = img.resolution();
+    let (w, h) = (w as u32, h as u32);
+    let mut raw = Vec::with_capacity((w * h * 4) as usize);
+    for px in img.pixels() {
+        raw.extend_from_slice(&px.to_srgba_unmultiplied());
+    }
+    let rgba = image::RgbaImage::from_raw(w, h, raw)
+        .ok_or_else(|| "tamanho inválido de screenshot".to_string())?;
+    rgba.save(path).map_err(|e| e.to_string())
+}
+
+#[allow(dead_code)]
+fn _unused_helpers(_: Rect, _: Pos2, _: Vec2) {
+    let _ = (pos2(0.0, 0.0), vec2(0.0, 0.0));
+}
