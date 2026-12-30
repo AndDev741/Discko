@@ -8,3 +8,10 @@ license.workspace = true
 base.workspace = true
 egui.workspace = true
 image.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+[dev-dependencies]
+eframe.workspace = true
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+winit = { version = "0.30", default-features = false }
