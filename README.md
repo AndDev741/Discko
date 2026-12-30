@@ -1,8 +1,10 @@
+<img src="icone/discko.svg" width="112" alt="">
+
 # Discko
 
-[Português](README.pt-BR.md)
+[Website](https://discko.vercel.app) · [Português](README.pt-BR.md)
 
-A cosy turntable for your second monitor. It shows what's playing on your computer, on a record player. For macOS, Windows and Linux. Native code, no Electron, light on CPU and memory.
+A cozy turntable for your second monitor. It shows what's playing on your computer, on a record player. For macOS, Windows and Linux. Native code, no Electron, light on CPU and memory.
 
 ![Discko](docs/discko.webp)
 
@@ -27,7 +29,7 @@ The app speaks English and Portuguese. It follows your system, and you can chang
 - Follows Spotify and Spotifast on every system, plus Apple Music on the Mac and any other music app on Windows and Linux
 - Play, pause, skip, seek, volume, shuffle and repeat, with your recent albums on the shelf
 - Synced lyrics on the wall; click a line to jump to it
-- Morning, night and rain scenes, or colours taken from the album cover
+- Morning, night and rain scenes, or colors taken from the album cover
 - Window, full screen or a clock when the music stops
 
 **Queue and search on Spotify** are optional. They need Spotify Premium and your own free Spotify app; Discko walks you through it. There's no Discko server. Lyrics come from [LRCLIB](https://lrclib.net).

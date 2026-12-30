@@ -1,6 +1,8 @@
+<img src="icone/discko.svg" width="112" alt="">
+
 # Discko
 
-[English](README.md)
+[Site](https://discko.vercel.app/pt) · [English](README.md)
 
 Um toca-discos aconchegante pro seu segundo monitor. Mostra num vinil o que está tocando no computador. Pra macOS, Windows e Linux. Código nativo, sem Electron, leve de CPU e memória.
 

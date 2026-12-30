@@ -30,7 +30,7 @@ Recommends: gnome-keyring | kwalletmanager
 Section: sound
 Priority: optional
 Homepage: https://github.com/yagodaoud/Discko
-Description: A cosy turntable for your second monitor
+Description: A cozy turntable for your second monitor
  Shows what is playing on Spotify or any other music app, on a record player.
 F
 chmod -R u=rwX,go=rX "$D"; dpkg-deb --root-owner-group -Zxz --build "$D" "$O/Discko-Linux-amd64.deb" >/dev/null
