@@ -20,7 +20,7 @@ The app isn't signed with a paid certificate, so your system will warn you the f
 - **macOS:** drag Discko to Applications and open it, then go to **System Settings → Privacy & Security** and click **Open Anyway**.
 - **Linux:** make the AppImage executable (`chmod +x`). Needs Ubuntu 20.04, Debian 11 or newer.
 
-The app is in Portuguese for now.
+The app speaks English and Portuguese. It follows your system, and you can change it in Settings.
 
 ## What it does
 

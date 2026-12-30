@@ -20,6 +20,8 @@ O app não tem certificado pago, então o sistema avisa na primeira vez:
 - **macOS:** arraste o Discko pra Aplicativos e abra; depois vá em **Ajustes do Sistema → Privacidade e Segurança** e clique em **Abrir Mesmo Assim**.
 - **Linux:** torne o AppImage executável (`chmod +x`). Precisa de Ubuntu 20.04, Debian 11 ou mais novo.
 
+O app fala português e inglês. Ele segue o idioma do sistema, e dá pra trocar nos Ajustes.
+
 ## O que faz
 
 - Acompanha o Spotify e o Spotifast em todos os sistemas, o Apple Music no Mac e qualquer outro app de música no Windows e no Linux
