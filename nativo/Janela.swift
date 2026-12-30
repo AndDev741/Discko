@@ -71,7 +71,7 @@ final class App: NSObject, NSMenuItemValidation, NSApplicationDelegate, NSMenuDe
         }
         jump.next = { [weak self] in self?.player.send(.next) }
         player.start()
-        updater.changed = { [weak self] in self?.showUpdate() }; updater.watch()
+        updater.changed = { [weak self] in self?.showUpdate() }; updater.leaving = { [weak self] in self?.account.handOver() }; updater.watch()
         if !prefs.bool(forKey: "escolheu") { view.openIntro(self, .hello); introMoved() }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             self?.screensChanged()

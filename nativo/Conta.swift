@@ -82,21 +82,14 @@ final class Account {
         }
     }
     private func say(_ t: String) { note = t; changed() }
-    func disconnect(_ why: String = "") { on = false; access = ""; renewal = nil; keys.async { Self.store(nil) }; say(why) }
+    func disconnect(_ why: String = "") { on = false; access = ""; renewal = nil; keys.async { Vault.store(nil) }; say(why) }
 
     // MARK: Chaves
 
     private var access = "", until = Date.distantPast, renewal: String?, waiting: [(Bool) -> Void] = [], pause = Date.distantPast
     private let keys = DispatchQueue(label: "discko.chaves")
-    private static let slot: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: "Discko", kSecAttrAccount: "spotify"]
-    private static func store(_ t: String?) {
-        SecItemDelete(slot as CFDictionary)
-        if let t { SecItemAdd(slot.merging([kSecValueData: Data(t.utf8), kSecAttrLabel: "Discko (Spotify)"]) { $1 } as CFDictionary, nil) }
-    }
-    private static func stored() -> String? {
-        var r: CFTypeRef?
-        return SecItemCopyMatching(slot.merging([kSecReturnData: true]) { $1 } as CFDictionary, &r) == errSecSuccess ? (r as? Data).map { String(decoding: $0, as: UTF8.self) } : nil
-    }
+    /// Pouco antes de trocar de versão: a nova não consegue ler as Chaves da antiga.
+    func handOver() { guard on else { return }; keys.sync { Vault.handOver() } }
 
     private func token(_ form: [String: String], _ done: @escaping (Bool) -> Void) {
         var r = URLRequest(url: URL(string: login + "/api/token")!), c = URLComponents(); r.httpMethod = "POST"
@@ -109,7 +102,7 @@ final class Account {
                 if let a = j?["access_token"] as? String {
                     self.access = a; self.until = Date(timeIntervalSinceNow: (j?["expires_in"] as? Double ?? 3600) - 60)
                     if let s = j?["scope"] as? String { self.prefs.set(s, forKey: "escopo") }
-                    if let n = j?["refresh_token"] as? String { self.renewal = n; self.keys.async { Self.store(n) } }
+                    if let n = j?["refresh_token"] as? String { self.renewal = n; self.keys.async { Vault.store(n) } }
                     return done(true)
                 }
                 // a autorização vale 180 dias
@@ -127,7 +120,7 @@ final class Account {
         func renew(_ t: String) { token(["grant_type": "refresh_token", "refresh_token": t, "client_id": client], finish) }
         if let renewal { return renew(renewal) }
         keys.async { // o macOS pode pedir permissão aqui: não trava a sala
-            let t = Self.stored()
+            let t = Vault.stored()
             DispatchQueue.main.async { guard let t else { finish(false); return self.disconnect("Não achei a autorização nas Chaves. Conecte de novo.") }; self.renewal = t; renew(t) }
         }
     }

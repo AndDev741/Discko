@@ -6,7 +6,7 @@ import CryptoKit
 final class Updater: NSObject, URLSessionDownloadDelegate {
     enum Step: Equatable { case none, ready, loading(Int), closing, failed }
     private(set) var step = Step.none { didSet { if step != oldValue { changed?() } } }
-    var changed: (() -> Void)?
+    var changed: (() -> Void)?, leaving: (() -> Void)?
 
     private struct Found { let version: String, url: URL, sha: String }
     private struct Trouble: Error {}
@@ -56,7 +56,7 @@ final class Updater: NSObject, URLSessionDownloadDelegate {
         DispatchQueue.global(qos: .userInitiated).async {
             let ok = (try? Self.swap(dmg, in: dir, for: found)) != nil
             try? fm.removeItem(at: dir)
-            DispatchQueue.main.async { if ok { Self.reopen() } else { self.step = .failed } }
+            DispatchQueue.main.async { if ok { self.leaving?(); Self.reopen() } else { self.step = .failed } }
         }
     }
 
