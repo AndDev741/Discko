@@ -20,6 +20,8 @@ enum Tongue {
         "Buscar…": "Find…", "Reprodução": "Playback", "Visual": "View", "Janela": "Window", "Mostrar o Discko": "Show Discko", "Minimizar": "Minimize", "Fechar": "Close", "Sair da tela cheia": "Exit Full Screen", "Tela cheia": "Full Screen",
         "Tocar / pausar": "Play / Pause", "Próxima": "Next", "Anterior": "Previous", "Fonte": "Source", "Automática (Spotifast primeiro)": "Automatic (Spotifast first)", "Tema": "Theme", "Exibição": "Display Mode", "Fundo da mesa (atrás dos ícones)": "Desktop (behind icons)",
         "Letra na parede": "Lyrics on the wall", "Mostrar o relógio agora": "Show Clock Now", "Monitor": "Display", "Chiado de vinil": "Vinyl crackle", "Próximo monitor": "Next Display", "Esconder": "Hide", "Mostrar": "Show", "Abrir ao iniciar o Mac": "Open at login", "Sair": "Quit",
+        // versão nova
+        "Atualização disponível": "Update available", "Baixando… %@": "Downloading… %@", "Reiniciando…": "Restarting…", "Baixar pelo site": "Download from website",
         // barra
         "Posição da música": "Song position", "Volume": "Volume", "Aleatório": "Shuffle", "Aleatório ligado": "Shuffle on", "Tocar ou pausar": "Play or pause", "Tocar": "Play", "Pausar": "Pause", "Repetir": "Repeat", "Repetindo esta música": "Repeating this song", "Repetindo a lista": "Repeating the list",
         "Curtir": "Like", "Tirar dos curtidos": "Remove from Liked Songs", "Letra": "Lyrics", "Esconder a letra": "Hide lyrics", "Temas": "Themes", "Onde tocar": "Where to play", "Tocando em %@": "Playing on %@", "Mover para outro monitor": "Move to another display",

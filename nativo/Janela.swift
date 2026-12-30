@@ -27,7 +27,7 @@ final class App: NSObject, NSMenuItemValidation, NSApplicationDelegate, NSMenuDe
     let recents = Recents(), playlists = Playlists(), account = Account()
     private var lineOf = "", lineAt: DispatchWorkItem?
     private var line: [Info] = [] { didSet { view.setLine(line) } }
-    let jump = Jump()
+    let jump = Jump(), updater = Updater()
 
     var mode: String { prefs.string(forKey: "mode") ?? "janela" }
     /// Minutos com a música parada até o relógio aparecer; 0 é nunca.
@@ -71,6 +71,7 @@ final class App: NSObject, NSMenuItemValidation, NSApplicationDelegate, NSMenuDe
         }
         jump.next = { [weak self] in self?.player.send(.next) }
         player.start()
+        updater.changed = { [weak self] in self?.showUpdate() }; updater.watch()
         if !prefs.bool(forKey: "escolheu") { view.openIntro(self, .hello); introMoved() }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             self?.screensChanged()
@@ -78,6 +79,10 @@ final class App: NSObject, NSMenuItemValidation, NSApplicationDelegate, NSMenuDe
         if prefs.bool(forKey: "descansar") { DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self.restNow() } } // --args -descansar 1
         Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in self?.configure() }
     }
+
+    /// O botão no canto de cima da sala. O menu tem a mesma opção, para quem usa a sala atrás dos ícones.
+    private func showUpdate() { view.setNews(updater.step) { [weak self] in self?.updater.go() } }
+    @objc func update() { updater.go() }
 
     /// Fechar a janela não encerra o app; clicar no ícone da Dock traz ela de volta.
     func applicationShouldTerminateAfterLastWindowClosed(_ a: NSApplication) -> Bool { false }
@@ -381,6 +386,7 @@ final class App: NSObject, NSMenuItemValidation, NSApplicationDelegate, NSMenuDe
             add("Próximo monitor", #selector(nextScreen), key: "m", mods: [.command, .shift], to: menu)
             menu.addItem(.separator()); looks(menu)
         default:
+            if updater.step == .ready { add("Atualização disponível", #selector(update), to: menu); menu.addItem(.separator()) }
             playback(menu); menu.addItem(.separator())
             add(window?.isVisible == true ? "Esconder" : "Mostrar", #selector(toggle), to: menu)
             sources(menu); looks(menu); menu.addItem(.separator()); crackle()
@@ -415,7 +421,7 @@ final class App: NSObject, NSMenuItemValidation, NSApplicationDelegate, NSMenuDe
     @objc func chooseApp() { intro(.apps) }
     func setLanguage(_ id: String) {
         prefs.set(id, forKey: "idioma"); Tongue.reload()
-        NSApp.mainMenu = mainMenu(); playlists.forget(); view.retell(); player.refresh(force: true)
+        NSApp.mainMenu = mainMenu(); showUpdate(); playlists.forget(); view.retell(); player.refresh(force: true)
     }
     @objc func replay() { intro(.hello) }
     @objc func logOut() { account.disconnect(); intro(.apps) }

@@ -13,7 +13,7 @@ use egui::{
     Align2, Area, Color32, ColorImage, CornerRadius, Event, Id, Key, Order, Pos2, Rect, Stroke,
     TextureHandle, TextureOptions, Vec2, ViewportCommand, pos2, vec2,
 };
-use nuvem::{Cloud, Login};
+use nuvem::{Cloud, Login, Update};
 use sala::{Act, Room, View};
 use som::{Players, Source};
 
@@ -53,6 +53,7 @@ enum PhotoScene {
     OnboardingSource,
     OnboardingSpotify,
     RestClock,
+    Update,
 }
 
 struct PhotoShot {
@@ -95,6 +96,7 @@ impl PhotoRunner {
             ("10_abertura_apps", PhotoScene::OnboardingSource),
             ("11_abertura_spotify", PhotoScene::OnboardingSpotify),
             ("12_relogio", PhotoScene::RestClock),
+            ("13_atualizacao", PhotoScene::Update),
         ];
         for (name, scene) in full_scenes {
             shots.push(PhotoShot {
@@ -177,6 +179,10 @@ pub struct DisckoApp {
     // Aviso curto (`nuvem::Cloud::notice`)
     toast: Option<(String, Instant)>,
 
+    // Botão de versão nova
+    update_rect: Option<Rect>,
+    photo_update: bool,
+
     // Persistência de janela (evita gravar a cada pixel)
     last_saved_geom: Option<(i32, i32, u32, u32, bool)>,
     pending_geom_save: Option<Instant>,
@@ -232,6 +238,10 @@ impl DisckoApp {
             None
         };
 
+        if !is_photo && !cfg.fake_env {
+            cfg.cloud.watch_updates();
+        }
+
         let mut onboarding = OnboardingState::default();
         onboarding.selected_source = chosen_source.clone();
         if !is_photo && !saw_onboarding && !cfg.fake_env {
@@ -278,6 +288,8 @@ impl DisckoApp {
             last_track_key: String::new(),
             last_playing: false,
             toast: None,
+            update_rect: None,
+            photo_update: false,
 
             last_saved_geom: None,
             pending_geom_save: None,
@@ -754,6 +766,7 @@ impl DisckoApp {
         self.rest_alpha = 0.0;
         self.show_lyrics = true;
         self.pinned = false;
+        self.photo_update = false;
         self.theme_id = "noite".into();
 
         if let Some(f) = &mut self.fake {
@@ -764,6 +777,7 @@ impl DisckoApp {
 
         match scene {
             PhotoScene::RoomBar => {}
+            PhotoScene::Update => self.photo_update = true,
             PhotoScene::ThemePopover => {
                 self.bar.theme_popover = true;
             }
@@ -948,6 +962,9 @@ impl eframe::App for DisckoApp {
             ctx.send_viewport_cmd(ViewportCommand::Focus);
             ctx.request_repaint();
         }
+        if self.cloud.update() == Update::Closing {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -1083,7 +1100,7 @@ impl eframe::App for DisckoApp {
 
         // Clique na sala fecha popovers ou painéis abertos
         let pointer_on_bar = pointer_pos
-            .map(|p| self.bar.last_rect.map_or(false, |r| r.contains(p)))
+            .map(|p| [self.bar.last_rect, self.update_rect].iter().flatten().any(|r| r.contains(p)))
             .unwrap_or(false);
         if self.photo.is_none()
             && pointer_pressed
@@ -1575,6 +1592,17 @@ impl eframe::App for DisckoApp {
             }
         }
 
+        // Versão nova: botão no canto de cima, que aparece e some junto com a barra
+        let update = if self.photo_update { Update::Ready } else { self.cloud.update() };
+        self.update_rect = None;
+        if update != Update::None && self.bar_alpha > 0.01 {
+            let (resp, live) = draw_update(&ctx, update, self.bar_alpha);
+            self.update_rect = Some(resp.rect);
+            if live && resp.clicked() {
+                self.cloud.install_update();
+            }
+        }
+
         // 6. Abertura (primeira vez ou conexão com o Spotify)
         let mut onb_actions = Vec::new();
         onboarding::show(
@@ -1658,6 +1686,28 @@ fn centered(
         at.x + ((size.width as i32 - win.width as i32) / 2).max(0),
         at.y + ((size.height as i32 - win.height as i32) / 2).max(0),
     )
+}
+
+/// Devolve o botão e se ele aceita clique.
+fn draw_update(ctx: &egui::Context, step: Update, alpha: f32) -> (egui::Response, bool) {
+    let live = matches!(step, Update::Ready | Update::Failed);
+    let label = match step {
+        Update::Loading(n) => base::tr1("Baixando… {}", format!("{n}%")),
+        Update::Closing => "Reiniciando…".into(),
+        Update::Failed => "Baixar pelo site".into(),
+        _ => "Atualização disponível".into(),
+    };
+    let style = if live { theme::PillStyle::ActiveWhite } else { theme::PillStyle::Secondary };
+    let resp = Area::new(Id::unique("discko_update"))
+        .order(Order::Foreground)
+        .fade_in(false)
+        .fixed_pos(ctx.viewport_rect().min + vec2(20.0, 20.0))
+        .interactable(alpha > 0.25)
+        .show(ctx, |ui| {
+            ui.multiply_opacity(alpha);
+            theme::pill_button(ui, &label, None, style, 34.0)
+        });
+    (resp.inner, live)
 }
 
 fn draw_toast(ctx: &egui::Context, msg: &str, alpha: f32) {

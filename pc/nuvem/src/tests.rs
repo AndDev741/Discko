@@ -151,6 +151,7 @@ fn config(url: &str, dir: &std::path::Path, vault: Mem, opened: Arc<Mutex<Vec<St
         accounts: url.into(),
         api: format!("{url}/v1"),
         lrclib: url.into(),
+        releases: format!("{url}/latest"),
         port: 0,
         config_dir: dir.into(),
         cache_dir: dir.join("cache"),
@@ -1008,4 +1009,54 @@ fn cofre_ou_arquivo() {
     println!("foi para o {}", if path.exists() { "arquivo" } else { "cofre" });
     v.delete();
     assert_eq!(v.get(), None);
+}
+
+// MARK: versão nova
+
+fn release(tag: &str, sha: &str) -> impl Fn(&Req) -> Res + Send + Sync + 'static {
+    let (tag, sha) = (tag.to_string(), sha.to_string());
+    move |r| match r.path.as_str() {
+        "/latest" => ok(json!({"tag_name": tag, "assets": [{"name": "novo.bin", "digest": format!("sha256:{sha}"), "browser_download_url": "/novo.bin"}]})),
+        "/novo.bin" => Res { status: 200, headers: String::new(), body: b"programa novo".to_vec() },
+        _ => code(404),
+    }
+}
+
+#[test]
+fn compara_versoes() {
+    for (tag, mine, want) in [("1.0.1", "1.0.0", true), ("v1.10.0", "1.9.9", true), ("2", "1.9.9", true), ("1.0.0", "1.0.0", false), ("1.0", "1.0.0", false), ("0.9.9", "1.0.0", false), ("beta", "1.0.0", false)] {
+        assert_eq!(update::newer(tag, mine), want, "{tag} {mine}");
+    }
+}
+
+#[test]
+fn versao_nova_baixa_so_o_arquivo_certo() {
+    let sha = "6c9cb9b1a1a0"; // errado de propósito
+    for good in [true, false] {
+        let real = {
+            use sha2::Digest;
+            disk::hex(&sha2::Sha256::digest(b"programa novo"))
+        };
+        let e = env(false, release("99.0.0", if good { &real } else { sha }));
+        assert_eq!(e.cloud.0.look(), Some(true));
+        let res = json!({"tag_name": "99.0.0", "assets": [{"name": "novo.bin", "digest": format!("sha256:{}", if good { &real } else { sha }), "browser_download_url": format!("{}/novo.bin", e.server.url)}]});
+        let got = e.cloud.0.fetch(&update::read(&res).unwrap(), "novo.bin", &e.dir.join("versao"));
+        assert_eq!(got.is_some(), good);
+    }
+    let e = env(false, release(env!("CARGO_PKG_VERSION"), sha));
+    assert_eq!(e.cloud.0.look(), Some(false));
+    assert_eq!(e.cloud.update(), Update::None);
+}
+
+#[test]
+fn troca_o_programa_no_lugar() {
+    let d = temp();
+    let (new, old) = (d.join("n"), d.join("discko.exe"));
+    std::fs::write(&new, "novo").unwrap();
+    std::fs::write(&old, "velho").unwrap();
+    update::swap(&new, &old).unwrap();
+    assert_eq!(std::fs::read_to_string(&old).unwrap(), "novo");
+    assert!(!d.join("discko.exe.novo").exists());
+    assert!(update::swap(&d.join("não existe"), &old).is_none());
+    assert_eq!(std::fs::read_to_string(&old).unwrap(), "novo");
 }

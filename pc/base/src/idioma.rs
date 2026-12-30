@@ -47,6 +47,8 @@ fn system() -> String { var(&["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"]) }
 pub fn twelve_hours() -> bool { ["en_US", "en_CA", "en_AU", "en_PH"].iter().any(|l| var(&["LC_ALL", "LC_TIME", "LANG"]).starts_with(l)) }
 
 const TABLE: &[(&str, &str)] = &[
+    // versão nova
+    ("Atualização disponível", "Update available"), ("Baixando… {}", "Downloading… {}"), ("Reiniciando…", "Restarting…"), ("Baixar pelo site", "Download from website"),
     // barra
     ("Esconder letra (L)", "Hide lyrics (L)"), ("Letra na parede (L)", "Lyrics on the wall (L)"), ("Temas da sala", "Room themes"), ("Mover para o próximo monitor", "Move to the next display"),
     ("Sair da tela cheia (F)", "Exit full screen (F)"), ("Tela cheia (F)", "Full screen (F)"), ("Soltar a barra", "Unpin the bar"), ("Fixar a barra", "Pin the bar"),

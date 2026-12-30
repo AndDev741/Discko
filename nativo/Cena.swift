@@ -170,8 +170,27 @@ final class SceneView: NSView {
         seatRoom = room
         let w = min(780, bounds.width - 28), r = seatRoom, free = CGRect(x: r.minX + 14, y: r.minY + 10, width: max(0, r.width - 28 - w), height: max(0, r.height - 20 - 92))
         let p = seat.map { CGPoint(x: free.minX + free.width * $0.x, y: free.minY + free.height * $0.y) } ?? CGPoint(x: free.midX, y: max(free.minY, r.maxY - (r.maxY < bounds.maxY ? 14 : 26) - 92))
-        bar.frame = CGRect(x: p.x.rounded(), y: p.y.rounded(), width: w, height: 92); placeLibrary()
+        bar.frame = CGRect(x: p.x.rounded(), y: p.y.rounded(), width: w, height: 92); placeLibrary(); placeNews()
     }
+    // MARK: Versão nova
+
+    /// Botão no canto de cima, que aparece e some junto com a barra.
+    private var news: GlassButton?, newsStep = Updater.Step.none
+    func setNews(_ step: Updater.Step, _ act: @escaping () -> Void) {
+        if case .loading(let n) = step, case .loading = newsStep { newsStep = step; news?.title = tr("Baixando… %@", "\(n)%"); return }
+        let fresh = newsStep == .none && step == .ready; newsStep = step; news?.removeFromSuperview(); news = nil
+        switch step {
+        case .none: return
+        case .ready: news = GlassButton("Atualização disponível", icon: "arrow.down.circle.fill", main: true, size: 12, act: act)
+        case .loading(let n): news = GlassButton(tr("Baixando… %@", "100%"), size: 12) {}; news?.title = tr("Baixando… %@", "\(n)%")
+        case .closing: news = GlassButton("Reiniciando…", size: 12) {}
+        case .failed: news = GlassButton("Baixar pelo site", icon: "arrow.up.right", size: 12, act: act)
+        }
+        guard let news else { return }
+        news.appearance = NSAppearance(named: .darkAqua); addSubview(news, positioned: .above, relativeTo: bar); placeNews(); news.isHidden = quiet; news.alphaValue = quiet ? 0 : 1
+        if fresh, window?.ignoresMouseEvents == false { wake() } // mostra uma vez, para quem não mexe nesta tela
+    }
+    private func placeNews() { news?.frame.origin = CGPoint(x: room.minX + 16, y: room.minY + 12) }
     /// O Dock troca de monitor junto com o mouse: a barra sobe quando ele chega e desce quando ele sai.
     private func followDock() {
         guard !bar.moving, room != seatRoom else { return }
@@ -951,7 +970,7 @@ final class SceneView: NSView {
         p.addLines(between: q.map { CGPoint(x: $0.x * t.k + t.origin.x, y: $0.y * t.k + t.origin.y) }); p.closeSubpath(); return p
     }
     private func spot(_ p: CGPoint) -> Spot {
-        if !bar.isHidden && bar.frame.contains(p) || panel?.frame.contains(p) == true || library?.frame.contains(p) == true || edge.shown && edge.frame.contains(p) { return .bar }
+        if !bar.isHidden && (bar.frame.contains(p) || news?.frame.contains(p) == true) || panel?.frame.contains(p) == true || library?.frame.contains(p) == true || edge.shown && edge.frame.contains(p) { return .bar }
         guard let t = painter, intro == nil, library == nil, panel == nil else { return .table } // com um painel aberto, clicar na sala só fecha ele
         if let i = tagPart(p) { return .tag(i) }
         let l = cam.at(-1, 0).x, r = cam.at(1, 0).x, top = cam.at(0, -1).y, bot = cam.at(0, 1).y, u = (p.x - t.origin.x) / t.k, v = (p.y - t.origin.y) / t.k
@@ -1028,7 +1047,7 @@ final class SceneView: NSView {
         if dozing || intro != nil { return }
         if quiet {
             placeBar(); quiet = false; bar.isHidden = false; bar.layoutSubtreeIfNeeded(); bar.time(now, duration)
-            NSAnimationContext.runAnimationGroup { $0.duration = 0.3; bar.animator().alphaValue = 1 }
+            NSAnimationContext.runAnimationGroup { $0.duration = 0.3; bar.animator().alphaValue = 1; news?.isHidden = false; news?.animator().alphaValue = 1 }
             pace()
         }
         arm(2.4)
@@ -1044,7 +1063,7 @@ final class SceneView: NSView {
         rest?.invalidate()
         rest = Timer.scheduledTimer(withTimeInterval: after, repeats: false) { [weak self] _ in
             guard let self else { return }
-            let over = window.map { self.bar.frame.contains(self.convert($0.mouseLocationOutsideOfEventStream, from: nil)) } ?? false
+            let over = window.map { let p = self.convert($0.mouseLocationOutsideOfEventStream, from: nil); return self.bar.frame.contains(p) || self.news?.frame.contains(p) == true } ?? false
             if pinned { return }
             if bar.moving || bar.track.dragging || bar.volume.dragging || bar.popover?.isShown == true || over { arm(1.5) } else { hush() }
         }
@@ -1052,7 +1071,7 @@ final class SceneView: NSView {
     private func hush(_ force: Bool = false) {
         guard !quiet, force || !pinned else { return }
         quiet = true; rest?.invalidate(); clockTimer?.invalidate(); clockTimer = nil; bar.hover(nil)
-        NSAnimationContext.runAnimationGroup({ $0.duration = 0.4; bar.animator().alphaValue = 0 }, completionHandler: { [weak self] in if let self, quiet { bar.isHidden = true } })
+        NSAnimationContext.runAnimationGroup({ $0.duration = 0.4; bar.animator().alphaValue = 0; news?.animator().alphaValue = 0 }, completionHandler: { [weak self] in if let self, quiet { bar.isHidden = true; news?.isHidden = true } })
         if full, window?.isKeyWindow == true, hot != nil { NSCursor.setHiddenUntilMouseMoves(true) }
     }
 

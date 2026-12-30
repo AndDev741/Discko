@@ -33,7 +33,7 @@ fn main() -> eframe::Result {
     let activate_flag = Arc::new(AtomicBool::new(false));
 
     // Uma instância só (ignora no modo `--foto` para não colidir com instância aberta)
-    let _instance_guard = if photo_dir.is_none() {
+    let instance_guard = if photo_dir.is_none() {
         let flag = Arc::clone(&activate_flag);
         let slot = Arc::clone(&egui_ctx_slot);
         match single::acquire(move || {
@@ -108,11 +108,15 @@ fn main() -> eframe::Result {
         cloud,
     };
 
-    eframe::run_native(
+    let done = eframe::run_native(
         "Discko",
         options,
         Box::new(move |cc| Ok(Box::new(app::DisckoApp::new(cc, startup)))),
-    )
+    );
+    // versão nova: só abre depois de soltar a trava de instância única
+    drop(instance_guard);
+    nuvem::relaunch();
+    done
 }
 
 fn parse_photo_arg() -> Option<PathBuf> {

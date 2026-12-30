@@ -46,7 +46,15 @@ Name: "{autodesktop}\Discko"; Filename: "{app}\discko.exe"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\discko.exe"; Description: "{cm:LaunchProgram,Discko}"; Flags: nowait postinstall skipifsilent
+; o próprio Discko chamou o instalador para se atualizar: abre de novo no fim
+Filename: "{app}\discko.exe"; Flags: nowait; Check: Atualizando
 
 [UninstallDelete]
 ; só o que dá para baixar de novo; preferências e recentes ficam para uma reinstalação
 Type: filesandordirs; Name: "{localappdata}\Discko"
+
+[Code]
+function Atualizando: Boolean;
+begin
+  Result := ExpandConstant('{param:abrir|0}') = '1';
+end;

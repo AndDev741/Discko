@@ -8,8 +8,11 @@ mod lyrics;
 mod pool;
 mod spotify;
 mod store;
+mod update;
 #[cfg(test)]
 mod tests;
+
+pub use update::{Update, relaunch};
 
 use base::*;
 use pool::{Pool, lock};
@@ -30,6 +33,8 @@ struct Config {
     accounts: String,
     api: String,
     lrclib: String,
+    /// Onde ver qual é a última versão.
+    releases: String,
     port: u16,
     config_dir: PathBuf,
     cache_dir: PathBuf,
@@ -57,6 +62,7 @@ impl Config {
             accounts: "https://accounts.spotify.com".into(),
             api: "https://api.spotify.com/v1".into(),
             lrclib: "https://lrclib.net".into(),
+            releases: "https://api.github.com/repos/yagodaoud/Discko/releases/latest".into(),
             port: 8989,
             vault: disk::vault(&config_dir),
             config_dir,
@@ -104,6 +110,7 @@ struct Inner {
     spot: Mutex<library::Spot>,
     /// Uma renovação de cada vez.
     renew: Mutex<()>,
+    update: Mutex<update::State>,
 }
 
 // `ring` compila em qualquer lugar sem cmake; o aviso é só sobre não ter troca de chave pós-quântica
@@ -154,6 +161,7 @@ impl Cloud {
             lyrics: Mutex::default(),
             spot: Mutex::new(spot),
             renew: Mutex::default(),
+            update: Mutex::default(),
             notify,
             cfg,
         }))
@@ -223,6 +231,12 @@ impl Cloud {
     pub fn retell(&self) {
         lock(&self.0.spot).retell();
     }
+
+    /// Passa a procurar versão nova, uma vez por dia.
+    pub fn watch_updates(&self) { self.0.watch_updates(Duration::from_secs(8)) }
+    pub fn update(&self) -> Update { self.0.update() }
+    /// Baixa e troca. Quando `update` virar `Closing`, feche a janela e chame `relaunch`.
+    pub fn install_update(&self) { self.0.install_update() }
 
     /// Preferências, gravadas sozinhas.
     pub fn pref(&self, key: &str) -> Option<String> { self.0.store.pref(key) }
