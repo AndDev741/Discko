@@ -454,15 +454,12 @@ impl DisckoApp {
             .enumerate()
             .map(|(i, m)| {
                 let size = m.size();
-                let name = m
+                // no Windows o nome vem como \\.\DISPLAY1, que não diz nada a ninguém
+                let short = m
                     .name()
-                    .filter(|s| !s.trim().is_empty())
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty() && !s.starts_with('\\') && s.chars().count() <= 16)
                     .unwrap_or_else(|| format!("Monitor {}", i + 1));
-                let short = if name.chars().count() > 16 {
-                    format!("Monitor {}", i + 1)
-                } else {
-                    name
-                };
                 MonitorEntry {
                     index: i,
                     label: format!("{short} ({}×{})", size.width, size.height),
@@ -496,6 +493,30 @@ impl DisckoApp {
             win.set_outer_position(winit::dpi::PhysicalPosition::new(x, y));
         }
         ctx.request_repaint();
+    }
+
+    /// Volta para o lugar em que a janela foi fechada, em pixels de verdade (cada monitor pode ter uma escala).
+    /// Se aquele monitor não está mais ligado, centraliza no que o sistema escolheu.
+    fn restore_place(&mut self, ctx: &egui::Context) {
+        let Some(win) = &self.winit_window else {
+            return;
+        };
+        let pref = |k: &str| self.cloud.pref(k).and_then(|s| s.parse::<f32>().ok()).map(|v| v as i32);
+        if let (Some(x), Some(y)) = (pref("win_x"), pref("win_y")) {
+            let size = win.outer_size();
+            let (cx, cy) = (x + size.width as i32 / 2, y + 20);
+            let visible = win.available_monitors().any(|m| {
+                let (p, s) = (m.position(), m.size());
+                cx >= p.x && cx < p.x + s.width as i32 && cy >= p.y && cy < p.y + s.height as i32
+            });
+            if visible {
+                win.set_outer_position(winit::dpi::PhysicalPosition::new(x, y));
+                return;
+            }
+        }
+        if let Some(i) = self.saved_monitor.filter(|&i| i < win.available_monitors().count()) {
+            self.move_to_monitor(ctx, i);
+        }
     }
 
     fn next_monitor(&mut self, ctx: &egui::Context) {
@@ -934,11 +955,7 @@ impl eframe::App for DisckoApp {
         if !self.applied_initial_monitor {
             self.applied_initial_monitor = true;
             if self.photo.is_none() {
-                if let Some(mon_idx) = self.saved_monitor {
-                    if self.list_monitors().len() > mon_idx {
-                        self.move_to_monitor(&ctx, mon_idx);
-                    }
-                }
+                self.restore_place(&ctx);
                 if self.fullscreen {
                     self.set_fullscreen(&ctx, true);
                 }

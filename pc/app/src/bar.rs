@@ -170,7 +170,7 @@ pub fn show(
                             icons::Icon::Palette,
                             state.theme_popover,
                             false,
-                            "Temas da sala",
+                            if state.theme_popover { "" } else { "Temas da sala" },
                         );
                         themes_anchor = Some(themes_resp.rect);
                         if themes_resp.clicked() {

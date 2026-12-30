@@ -19,7 +19,7 @@ use std::sync::{
 };
 
 use base::Notify;
-use egui::{IconData, ViewportBuilder, pos2, vec2};
+use egui::{IconData, ViewportBuilder, vec2};
 use nuvem::Cloud;
 use som::Players;
 
@@ -87,13 +87,7 @@ fn main() -> eframe::Result {
             .filter(|&h| (360.0..=4320.0).contains(&h))
             .unwrap_or(760.0);
         viewport = viewport.with_inner_size(vec2(saved_w, saved_h));
-
-        if let (Some(x), Some(y)) = (
-            cloud.pref("win_x").and_then(|s| s.parse::<f32>().ok()),
-            cloud.pref("win_y").and_then(|s| s.parse::<f32>().ok()),
-        ) {
-            viewport = viewport.with_position(pos2(x, y));
-        }
+        // a posição é aplicada no primeiro quadro, por `restore_place`
     }
 
     let options = eframe::NativeOptions {

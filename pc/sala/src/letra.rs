@@ -30,7 +30,12 @@ impl Row {
 }
 
 #[derive(Default)]
-pub struct Wall { rows: BTreeMap<usize, Row>, of: (usize, usize, u64, String), look: (f32, f32, f32), index: Option<i64> }
+pub struct Wall { rows: BTreeMap<usize, Row>, of: Option<u64>, look: (f32, f32, f32), index: Option<i64> }
+
+fn print(key: &str, verses: &[Verse]) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher}; let mut h = DefaultHasher::new(); key.hash(&mut h); verses.len().hash(&mut h);
+    for v in verses { v.at_ms.hash(&mut h); v.text.hash(&mut h) } h.finish()
+}
 
 /// Verso deste instante; -1 antes do primeiro. Acende um tico antes.
 pub fn current(v: &[Verse], ms: u64) -> i64 { v.partition_point(|v| v.at_ms <= ms + 180) as i64 - 1 }
@@ -39,10 +44,10 @@ impl Wall {
     /// Devolve o instante do verso clicado e se algo ainda se mexe.
     pub fn show(&mut self, ui: &Ui, area: Rect, size: f32, light: Rgb, day: bool, key: &str, verses: &[Verse], ms: u64, t: f64) -> (Option<u64>, bool) {
         let ctx = ui.ctx(); let look = (area.width(), size, ctx.pixels_per_point());
-        let same = (self.of.0, self.of.1, self.of.2) == (verses.as_ptr() as usize, verses.len(), verses.first().map_or(0, |v| v.at_ms)) && self.of.3 == key;
+        let of = Some(print(key, verses)); let same = self.of == of; // pelo conteúdo: a lista pode vir copiada a cada quadro
         let mut cut = false;
         if !same { // outra letra: a antiga some no lugar
-            self.of = (verses.as_ptr() as usize, verses.len(), verses.first().map_or(0, |v| v.at_ms), key.to_owned()); self.index = None;
+            self.of = of; self.index = None;
             let old = std::mem::take(&mut self.rows);
             for (i, (_, mut r)) in old.into_iter().enumerate() { if !r.gone { r.from = r.now(t); r.to = [r.from[0], r.from[1], 0.]; r.since = t; r.gone = true } self.rows.insert(usize::MAX - i, r); }
         }
@@ -150,6 +155,11 @@ pub fn anim(ctx: &Context, id: Id, on: bool) -> f32 { ctx.animate_bool_with_time
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn letra_copiada_e_a_mesma_letra() {
+        let v = vec![Verse { at_ms: 1, text: "a".into() }, Verse { at_ms: 9, text: "b".into() }]; let mut w = v.clone();
+        assert_eq!(print("x", &v), print("x", &w)); assert_ne!(print("x", &v), print("y", &v)); w[1].text = "c".into(); assert_ne!(print("x", &v), print("x", &w));
+    }
     #[test]
     fn verso_do_instante() {
         let v: Vec<Verse> = [1000, 4000, 4000, 9000].map(|at_ms| Verse { at_ms, text: "a".into() }).into();
