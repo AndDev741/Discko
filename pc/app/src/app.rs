@@ -152,6 +152,7 @@ pub struct DisckoApp {
     start_fullscreen: bool,
     rest_minutes: u32,
     fullscreen: bool,
+    full: crate::cheia::Full,
     saved_monitor: Option<usize>,
 
     // Estados de interface
@@ -257,6 +258,7 @@ impl DisckoApp {
             start_fullscreen,
             rest_minutes,
             fullscreen: initial_full,
+            full: Default::default(),
             saved_monitor,
 
             bar: BarState::default(),
@@ -428,10 +430,9 @@ impl DisckoApp {
         self.cloud.set_pref("win_full", if on { "1" } else { "0" });
         if let Some(win) = &self.winit_window {
             if on {
-                let mon = win.current_monitor();
-                win.set_fullscreen(Some(winit::window::Fullscreen::Borderless(mon)));
+                self.full.enter(win);
             } else {
-                win.set_fullscreen(None);
+                self.full.leave(win);
             }
         } else {
             ctx.send_viewport_cmd(ViewportCommand::Fullscreen(on));
@@ -483,14 +484,13 @@ impl DisckoApp {
         self.cloud.set_pref("win_mon", &target_idx.to_string());
 
         if self.fullscreen {
-            win.set_fullscreen(None);
-            win.set_outer_position(pos);
-            win.set_fullscreen(Some(winit::window::Fullscreen::Borderless(Some(mon.clone()))));
+            // volta ao tamanho de janela no monitor novo, para sair da tela cheia já nele
+            self.full.leave(win);
+            let inside = win.outer_size();
+            win.set_outer_position(centered(pos, size, inside));
+            self.full.enter(win);
         } else {
-            let win_size = win.outer_size();
-            let x = pos.x + ((size.width as i32 - win_size.width as i32) / 2).max(0);
-            let y = pos.y + ((size.height as i32 - win_size.height as i32) / 2).max(0);
-            win.set_outer_position(winit::dpi::PhysicalPosition::new(x, y));
+            win.set_outer_position(centered(pos, size, win.outer_size()));
         }
         ctx.request_repaint();
     }
@@ -539,7 +539,8 @@ impl DisckoApp {
         if win.is_minimized() == Some(true) {
             return;
         }
-        let is_full = win.fullscreen().is_some();
+        self.full.follow(win);
+        let is_full = self.full.on(win);
         self.fullscreen = is_full;
         if is_full {
             if force {
@@ -1619,7 +1620,7 @@ impl eframe::App for DisckoApp {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         if let Some(win) = &self.winit_window {
             if let (Ok(pos), sz) = (win.outer_position(), win.inner_size()) {
-                let is_full = win.fullscreen().is_some();
+                let is_full = self.full.on(win);
                 if sz.width >= 320 && sz.height >= 240 && !is_full {
                     self.persist_geom((pos.x, pos.y, sz.width, sz.height, false));
                 } else {
@@ -1629,6 +1630,17 @@ impl eframe::App for DisckoApp {
             }
         }
     }
+}
+
+fn centered(
+    at: winit::dpi::PhysicalPosition<i32>,
+    size: winit::dpi::PhysicalSize<u32>,
+    win: winit::dpi::PhysicalSize<u32>,
+) -> winit::dpi::PhysicalPosition<i32> {
+    winit::dpi::PhysicalPosition::new(
+        at.x + ((size.width as i32 - win.width as i32) / 2).max(0),
+        at.y + ((size.height as i32 - win.height as i32) / 2).max(0),
+    )
 }
 
 fn draw_toast(ctx: &egui::Context, msg: &str, alpha: f32) {

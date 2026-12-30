@@ -2,6 +2,7 @@
 
 mod app;
 mod bar;
+mod cheia;
 mod clock;
 mod fake;
 mod fonts;
