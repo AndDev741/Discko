@@ -37,7 +37,7 @@ final class GlassButton: NSView {
     private var inside = false, down = false
     var on = true { didSet { alphaValue = on ? 1 : 0.45 } }
     init(_ t: String, icon: String? = nil, main: Bool = false, size: CGFloat = 15, act: @escaping () -> Void) {
-        self.act = act; name = words(t, size, .semibold, main ? 1 : 0.92); let h = (size * 2.75).rounded()
+        self.act = act; let t = tr(t); name = words(t, size, .semibold, main ? 1 : 0.92); let h = (size * 2.75).rounded()
         let pic = icon.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: size - 1, weight: .semibold)) }.map { NSImageView(image: $0) }
         pic?.contentTintColor = name.textColor; pic?.sizeToFit(); let lead = pic.map { ceil($0.frame.width) + 6 } ?? 0
         back = pane(h / 2, tint: main ? NSColor(srgbRed: 0.86, green: 0.5, blue: 0.2, alpha: 0.75) : nil)
@@ -77,7 +77,7 @@ final class Toggle: NSView {
         self.on = on; self.act = act; super.init(frame: CGRect(x: 0, y: 0, width: 46, height: 26)); wantsLayer = true
         rail.frame = bounds; rail.cornerRadius = 13; knob.cornerRadius = 10.5; knob.backgroundColor = rgba(255, 252, 247); knob.shadowOpacity = 0.35; knob.shadowRadius = 3; knob.shadowOffset = .zero
         layer?.addSublayer(rail); layer?.addSublayer(knob); show(false)
-        setAccessibilityElement(true); setAccessibilityRole(.checkBox); setAccessibilityLabel(label)
+        setAccessibilityElement(true); setAccessibilityRole(.checkBox); setAccessibilityLabel(tr(label))
     }
     required init?(coder: NSCoder) { nil }
     private func show(_ animated: Bool) {

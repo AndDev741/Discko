@@ -17,12 +17,16 @@ cat > $A/Info.plist <<'P'
 <key>CFBundleShortVersionString</key><string>1.1.0</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
-<key>CFBundleDevelopmentRegion</key><string>pt-BR</string>
-<key>CFBundleLocalizations</key><array><string>pt-BR</string></array>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>CFBundleLocalizations</key><array><string>en</string><string>pt-BR</string></array>
 <key>CFBundleIconFile</key><string>Discko</string>
 <key>LSApplicationCategoryType</key><string>public.app-category.music</string>
-<key>NSAppleEventsUsageDescription</key><string>Para mostrar a música que está tocando no Spotify ou no Música e controlar play, pausa e faixa.</string>
+<key>NSAppleEventsUsageDescription</key><string>To show the song playing in Spotify or Music and control play, pause and track.</string>
 </dict></plist>
 P
+# o pedido de permissão do macOS sai no idioma do sistema
+mkdir -p $A/Resources/en.lproj $A/Resources/pt-BR.lproj
+echo '"NSAppleEventsUsageDescription" = "To show the song playing in Spotify or Music and control play, pause and track.";' > $A/Resources/en.lproj/InfoPlist.strings
+echo '"NSAppleEventsUsageDescription" = "Para mostrar a música que está tocando no Spotify ou no Música e controlar play, pausa e faixa.";' > $A/Resources/pt-BR.lproj/InfoPlist.strings
 codesign --force --sign - build/Discko.app
 echo "Pronto: $PWD/build/Discko.app"

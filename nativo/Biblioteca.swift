@@ -13,7 +13,7 @@ final class Library: NSView, NSTableViewDataSource, NSTableViewDelegate, NSTextF
         var remote: ((String, @escaping ([Info]?) -> Void) -> Void)?, enqueue: ((Info) -> Void)?
     }
     private let glass = pane(28, tint: NSColor(srgbRed: 0.09, green: 0.075, blue: 0.065, alpha: 0.55)), covers: Covers
-    private let title = words("Biblioteca", 22, .bold), box = Flat(), lens = NSImageView(image: NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil) ?? NSImage())
+    private let title = words(tr("Biblioteca"), 22, .bold), box = Flat(), lens = NSImageView(image: NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil) ?? NSImage())
     private let field = NSTextField(string: ""), strip = Strip(), row = Flat(), scroll = NSScrollView(), table = NSTableView(), empty = words("", 14, .medium, 0.7, wrap: 270)
     /// Playlist, álbum ou artista aberto dentro do painel.
     private struct Page { let item: Info, at: CGFloat, from: String; var rows: [Info] = [], total = 0, next: Int?, state = "lendo", born = CACurrentMediaTime() }
@@ -41,7 +41,7 @@ final class Library: NSView, NSTableViewDataSource, NSTableViewDelegate, NSTextF
         box.wantsLayer = true; box.layer?.backgroundColor = rgba(255, 255, 255, 0.1); box.layer?.cornerRadius = 18
         lens.contentTintColor = NSColor(white: 1, alpha: 0.6)
         field.isBordered = false; field.drawsBackground = false; field.focusRingType = .none; field.font = .systemFont(ofSize: 14); field.textColor = .white; field.delegate = self; field.cell?.usesSingleLineMode = true; field.cell?.isScrollable = true
-        field.placeholderAttributedString = NSAttributedString(string: "Buscar ou colar um link", attributes: [.font: NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor(white: 1, alpha: 0.5)])
+        field.placeholderAttributedString = NSAttributedString(string: tr("Buscar ou colar um link"), attributes: [.font: NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor(white: 1, alpha: 0.5)])
         for v in [lens, field, clear!] as [NSView] { box.addSubview(v) }
         strip.documentView = row; strip.drawsBackground = false; strip.horizontalScrollElasticity = .allowed; strip.verticalScrollElasticity = .none; strip.automaticallyAdjustsContentInsets = false
         let c = NSTableColumn(identifier: .init("c")); c.resizingMask = .autoresizingMask; table.addTableColumn(c); table.headerView = nil; table.style = .plain; table.backgroundColor = .clear; table.selectionHighlightStyle = .none; table.intercellSpacing = .zero; table.focusRingType = .none; table.refusesFirstResponder = true
@@ -82,7 +82,7 @@ final class Library: NSView, NSTableViewDataSource, NSTableViewDelegate, NSTextF
     }
     /// Na ordem que a pessoa arrumou; coleção nova vai para o fim.
     private var tabs: [(String, String)] {
-        let l = (apple ? [] : [("fila", "Fila")]) + crates.map { ($0.id, $0.title) }
+        let l = (apple ? [] : [("fila", tr("Fila"))]) + crates.map { ($0.id, tr($0.title)) }
         return l.enumerated().sorted { a, b in (order.firstIndex(of: a.element.0) ?? 100 + a.offset) < (order.firstIndex(of: b.element.0) ?? 100 + b.offset) }.map(\.element)
     }
 
@@ -112,11 +112,11 @@ final class Library: NSView, NSTableViewDataSource, NSTableViewDelegate, NSTextF
         case "alheia" where p.rows.isEmpty: return [.note("O Spotify só mostra as músicas das playlists que são suas. Abra esta uma vez no Spotifast e ela aparece aqui.", nil, {})]
         case "fora" where p.rows.isEmpty: return [.note("O Spotify não respondeu.", "Tentar de novo") { [weak self] in self?.retry(true) }]
         case "pronta": return p.rows.isEmpty ? [.note("Nada por aqui ainda.", nil, {})] : []
-        default: return p.next == nil ? [] : [.note("Mostrando \(p.rows.count) de \(p.total).", nil, {})]
+        default: return p.next == nil ? [] : [.note(tr("Mostrando %@ de %@.", p.rows.count, p.total), nil, {})]
         }
     }
     /// Quantas linhas de espera desenhar: o tamanho da playlist quando já se sabe, para o painel não mudar de altura.
-    private func expected(_ x: Info) -> Int { let n = (x["artist"] as? String ?? "").split(separator: " "); return n.count == 2 && n[1].hasPrefix("música") ? min(8, Int(n[0]) ?? 8) : 8 }
+    private func expected(_ x: Info) -> Int { let n = (x["artist"] as? String ?? "").split(separator: " "); return n.count == 2 && (n[1].hasPrefix("música") || n[1].hasPrefix("song")) ? min(8, Int(n[0]) ?? 8) : 8 }
     private func results() -> [Row] {
         if let u = spotifyLink(query), !apple { return [.action("Tocar este link", icon: "link") { [weak self] in self?.act.pick(["uri": u]) }] }
         func flat(_ s: String) -> String { s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil) }
@@ -127,30 +127,30 @@ final class Library: NSView, NSTableViewDataSource, NSTableViewDelegate, NSTextF
         if !far.isEmpty { out += [.head("No Spotify")] + far.map { .item($0, depth: 0) } }
         guard act.remote == nil else { return out }
         func go(_ t: String, _ icon: String, _ k: String) -> Row { .action(t, icon: icon) { [weak self] in self?.act.find(q, k) } }
-        return out + (apple ? [.head("No Música"), go("Tocar “\(q)”", "music.note", "track")]
-            : [.head("Tocar do Spotify"), go("Música “\(q)”", "music.note", "track"), go("Álbum “\(q)”", "square.stack", "album"), go("Artista “\(q)”", "person.fill", "artist"), go("Playlist “\(q)”", "music.note.list", "playlist")])
+        return out + (apple ? [.head("No Música"), go(tr("Tocar “%@”", q), "music.note", "track")]
+            : [.head("Tocar do Spotify"), go(tr("Música “%@”", q), "music.note", "track"), go(tr("Álbum “%@”", q), "square.stack", "album"), go(tr("Artista “%@”", q), "person.fill", "artist"), go(tr("Playlist “%@”", q), "music.note.list", "playlist")])
     }
     private func sort(_ i: Info) -> String { i["kind"] as? String ?? (i["uri"] as? String ?? "").split(separator: ":").dropFirst().first.map(String.init) ?? "" }
 
     private func refill(top: Bool = true) {
         rows = build(); let page = pages.last
         for v in [box, strip] as [NSView] { v.isHidden = page != nil }; prev.isHidden = page == nil
-        title.stringValue = page?.from ?? "Biblioteca"; title.font = .systemFont(ofSize: page == nil ? 22 : 14, weight: page == nil ? .bold : .semibold); title.textColor = NSColor(white: 1, alpha: page == nil ? 1 : 0.7); needsLayout = true
+        title.stringValue = page?.from ?? tr("Biblioteca"); title.font = .systemFont(ofSize: page == nil ? 22 : 14, weight: page == nil ? .bold : .semibold); title.textColor = NSColor(white: 1, alpha: page == nil ? 1 : 0.7); needsLayout = true
         defer { settle(); table.reloadData(); if top { scroll.contentView.scroll(to: .zero); scroll.reflectScrolledClipView(scroll.contentView) }; resized() }
         if page != nil { empty.isHidden = true; link?.removeFromSuperview(); link = nil; return }
         if !holding { pills() }
         clear.isHidden = query.isEmpty; link?.removeFromSuperview(); link = nil
         let searching = !query.isEmpty, queue = !searching && tab == "fila"
         empty.isHidden = !rows.isEmpty
-        empty.stringValue = searching ? (wait ? "Procurando…" : lost ? "O Spotify não respondeu. Tente de novo daqui a pouco." : "Nada com esse nome. Confira se escreveu certo.")
-            : queue ? (act.remote == nil ? "Conecte sua conta do Spotify pra ver o que vem depois e buscar qualquer música." : "A fila aparece aqui quando tiver música tocando.") : "Nada por aqui ainda. O que você ouvir vai aparecer."
+        empty.stringValue = tr(searching ? (wait ? "Procurando…" : lost ? "O Spotify não respondeu. Tente de novo daqui a pouco." : "Nada com esse nome. Confira se escreveu certo.")
+            : queue ? (act.remote == nil ? "Conecte sua conta do Spotify pra ver o que vem depois e buscar qualquer música." : "A fila aparece aqui quando tiver música tocando.") : "Nada por aqui ainda. O que você ouvir vai aparecer.")
         if queue, rows.isEmpty, act.remote == nil { let b = GlassButton("Conectar", main: true, size: 13) { [weak self] in self?.act.connect(false) }; link = b; addSubview(b) }
     }
     private func pills() {
         row.subviews.forEach { $0.removeFromSuperview() }; var x: CGFloat = 0, chosen: NSView?
         func pill(_ t: String, _ on: Bool, _ go: @escaping () -> Void) { let b = Pill(t, on: on, go); b.frame.origin = CGPoint(x: x, y: 1); row.addSubview(b); x += b.frame.width + 6; if on { chosen = b } }
         if query.isEmpty { for (id, t) in tabs { pill(t, id == tab) { [weak self] in self?.open(id); self?.act.turned(id) }; (row.subviews.last as? Pill)?.id = id } }
-        else if act.remote != nil, spotifyLink(query) == nil { for (t, k) in [("Tudo", ""), ("Músicas", "track"), ("Álbuns", "album"), ("Artistas", "artist"), ("Playlists", "playlist")] { pill(t, k == kind) { [weak self] in self?.kind = k; self?.refill() } } }
+        else if act.remote != nil, spotifyLink(query) == nil { for (t, k) in [("Tudo", ""), ("Músicas", "track"), ("Álbuns", "album"), ("Artistas", "artist"), ("Playlists", "playlist")] { pill(tr(t), k == kind) { [weak self] in self?.kind = k; self?.refill() } } }
         row.frame = CGRect(x: 0, y: 0, width: max(x, 1), height: 30); if let chosen { chosen.scrollToVisible(chosen.bounds.insetBy(dx: -30, dy: 0)) }
         for p in row.subviews.compactMap({ $0 as? Pill }) where !p.id.isEmpty { p.lifted = { [weak self] on in self?.lift(on) }; p.carried = { [weak self, weak p] in if let p { self?.shuffle(p) } } }
     }
@@ -161,7 +161,7 @@ final class Library: NSView, NSTableViewDataSource, NSTableViewDelegate, NSTextF
     private static let big = CGRect(x: (width - 168) / 2, y: 66, width: 168, height: 168)
     private func enter(_ x: Info, _ cell: Cell) {
         let from = cell.convert(cell.cover, to: self), pic = cell.picture
-        pages.append(Page(item: x, at: scroll.contentView.bounds.minY, from: pages.last.map { $0.item["title"] as? String ?? "" } ?? (query.isEmpty ? tabs.first { $0.0 == tab }?.1 ?? "Biblioteca" : "Busca")))
+        pages.append(Page(item: x, at: scroll.contentView.bounds.minY, from: pages.last.map { $0.item["title"] as? String ?? "" } ?? (query.isEmpty ? tabs.first { $0.0 == tab }?.1 ?? tr("Biblioteca") : tr("Busca"))))
         window?.makeFirstResponder(superview); refill(); layoutSubtreeIfNeeded(); fly(pic, x, from, Self.big, sort(x) == "artist"); cascade(0.12, skip: 1); load(); act.busy()
     }
     @discardableResult func back() -> Bool {
@@ -222,7 +222,7 @@ final class Library: NSView, NSTableViewDataSource, NSTableViewDelegate, NSTextF
         table.endUpdates(); if let p = pages.last { crown?.count(caption(p)) }
         resized(); if first { layoutSubtreeIfNeeded(); cascade(max(0, 0.16 - CACurrentMediaTime() + (pages.last?.born ?? 0)), skip: 1, keep: 1) }
     }
-    private func caption(_ p: Page) -> String { sort(p.item) == "playlist" && p.total > 0 ? (p.total == 1 ? "1 música" : "\(p.total) músicas") : p.item["artist"] as? String ?? "" }
+    private func caption(_ p: Page) -> String { sort(p.item) == "playlist" && p.total > 0 ? (p.total == 1 ? tr("1 música") : tr("%@ músicas", p.total)) : p.item["artist"] as? String ?? "" }
     private var crown: Hero?
     /// Depois de entrar na conta, ou de um erro.
     func retry(_ asked: Bool = false) { if let p = pages.last, asked || p.state == "entrar" { load(); refill(top: false) } }
@@ -284,14 +284,14 @@ final class Library: NSView, NSTableViewDataSource, NSTableViewDelegate, NSTextF
             return h
         }
         if case .ghost(let n) = rows[i] { return Ghost(n) }
-        if case .note(let s, let b, let go) = rows[i] { let n = Note(); n.show(s, b, go); return n }
+        if case .note(let s, let b, let go) = rows[i] { let n = Note(); n.show(tr(s), b, go); return n }
         if let p = pages.last, p.state == "pronta", p.next != nil, i > rows.count - 30 { DispatchQueue.main.async { [weak self] in if self?.pages.last?.state == "pronta" { self?.load() } } } // perto do fim, busca mais
         let v = t.makeView(withIdentifier: Cell.id, owner: nil) as? Cell ?? Cell(); v.identifier = Cell.id
         switch rows[i] {
         case .hero, .note, .ghost: break
-        case .head(let s): v.head(s)
+        case .head(let s): v.head(tr(s))
         case .folder(let id, let name, let n, let d, let open): v.plain(name, n == 1 ? "1 playlist" : "\(n) playlists", icon: open ? "folder" : "folder.fill", depth: d, open: open) { [weak self] in self?.flip(id) }
-        case .action(let t, let icon, let go): v.plain(t, "", icon: icon, depth: 0, open: nil, go)
+        case .action(let t, let icon, let go): v.plain(tr(t), "", icon: icon, depth: 0, open: nil, go)
         case .item(let x, let d):
             let add = act.enqueue.flatMap { f in sort(x) == "track" && x["hop"] == nil && x["uri"] != nil && tab != "fila" || !query.isEmpty && sort(x) == "track" ? { f(x) } : nil }
             v.item(x, round: sort(x) == "artist", depth: d, covers, scale: window?.backingScaleFactor ?? 2, add: add, live: !isNow(x) && playing(x), inside: isNow(x) ? nil : { [weak self] in self?.act.pick(x) }, enterable(x) ? { [weak self, weak v] in if let v { self?.enter(x, v) } } : isNow(x) ? nil : { [weak self] in self?.act.pick(x) })
@@ -417,7 +417,7 @@ private final class Cell: NSView, Tappable {
         lit.backgroundColor = rgba(255, 255, 255, 0.1); lit.cornerRadius = 12; lit.opacity = 0; art.masksToBounds = true; art.contentsGravity = .resizeAspectFill; art.backgroundColor = rgba(255, 255, 255, 0.08)
         layer?.addSublayer(lit); layer?.addSublayer(art); veil.backgroundColor = rgba(0, 0, 0, 0.55); veil.opacity = 0; layer?.addSublayer(veil); start.contentTintColor = .white; start.isHidden = true; lead.alignment = .center; time.alignment = .right; pic.contentTintColor = Bar.amber; arrow.contentTintColor = NSColor(white: 1, alpha: 0.5)
         plus = IconButton("text.badge.plus", "Colocar na fila", size: 14) { [weak self] in guard let self else { return }; add?(); plus.icon("checkmark"); DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.plus.icon("text.badge.plus") } }
-        plus.toolTip = "Colocar na fila"; plus.isHidden = true
+        plus.toolTip = tr("Colocar na fila"); plus.isHidden = true
         for l in [name, sub] { l.lineBreakMode = .byTruncatingTail }
         for v in [pic, name, sub, arrow, lead, time, start, plus!] as [NSView] { addSubview(v) }
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
@@ -464,7 +464,7 @@ private final class Cell: NSView, Tappable {
     override func accessibilityPerformPress() -> Bool { guard let act else { return false }; act(); return true }
     override func menu(for e: NSEvent) -> NSMenu? {
         guard add != nil else { return nil }
-        let m = NSMenu(), o = NSMenuItem(title: "Colocar na fila", action: #selector(line), keyEquivalent: ""); o.target = self; m.addItem(o); return m
+        let m = NSMenu(), o = NSMenuItem(title: tr("Colocar na fila"), action: #selector(line), keyEquivalent: ""); o.target = self; m.addItem(o); return m
     }
     @objc private func line() { add?() }
 }

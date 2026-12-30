@@ -68,8 +68,8 @@ final class Account {
             // só vale a resposta do pedido que saiu daqui
             guard let self, door != nil, u?.path == "/login", q("state") == state else { return reply("404 Not Found", "") }
             door?.cancel(); door = nil
-            guard let code = q("code") else { reply("200 OK", "Tudo bem, nada foi conectado."); return say("Você não autorizou. É só tentar de novo quando quiser.") }
-            reply("200 OK", "Conectado. Pode voltar pro Discko.")
+            guard let code = q("code") else { reply("200 OK", tr("Tudo bem, nada foi conectado.")); return say("Você não autorizou. É só tentar de novo quando quiser.") }
+            reply("200 OK", tr("Conectado. Pode voltar pro Discko."))
             say("Conectando…")
             token(["grant_type": "authorization_code", "code": code, "redirect_uri": back, "client_id": client, "code_verifier": verifier]) { [weak self] ok in
                 guard let self else { return }

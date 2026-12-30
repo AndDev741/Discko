@@ -304,38 +304,38 @@ final class App: NSObject, NSMenuItemValidation, NSApplicationDelegate, NSMenuDe
 
     @discardableResult
     private func add(_ title: String, _ sel: Selector, _ value: String? = nil, on: Bool = false, key: String = "", mods: NSEvent.ModifierFlags = .command, to m: NSMenu) -> NSMenuItem {
-        let i = NSMenuItem(title: title, action: sel, keyEquivalent: key)
+        let i = NSMenuItem(title: tr(title), action: sel, keyEquivalent: key)
         i.keyEquivalentModifierMask = mods
         i.target = self; i.representedObject = value; i.state = on ? .on : .off
         m.addItem(i); return i
     }
     private func sub(_ title: String, in menu: NSMenu) -> NSMenu {
-        let i = NSMenuItem(title: title, action: nil, keyEquivalent: ""), m = NSMenu(title: title)
+        let i = NSMenuItem(title: tr(title), action: nil, keyEquivalent: ""), m = NSMenu(title: tr(title))
         i.submenu = m; menu.addItem(i); return m
     }
 
     /// Barra de menus. Reprodução e Visual são remontados ao abrir, para as marcas ficarem certas.
     private func mainMenu() -> NSMenu {
         let bar = NSMenu(), app = sub("Discko", in: bar)
-        app.addItem(withTitle: "Sobre o Discko", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(withTitle: tr("Sobre o Discko"), action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         app.addItem(.separator())
         add("Ajustes…", #selector(openSettings), key: ",", to: app)
         add("Escolher app de música…", #selector(chooseApp), to: app)
         add("Sair da conta do Spotify", #selector(logOut), to: app)
         add("Ver a abertura de novo", #selector(replay), to: app)
         app.addItem(.separator())
-        app.addItem(withTitle: "Ocultar o Discko", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-        app.addItem(withTitle: "Ocultar outros", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h").keyEquivalentModifierMask = [.command, .option]
-        app.addItem(withTitle: "Mostrar tudo", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        app.addItem(withTitle: tr("Ocultar o Discko"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        app.addItem(withTitle: tr("Ocultar outros"), action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h").keyEquivalentModifierMask = [.command, .option]
+        app.addItem(withTitle: tr("Mostrar tudo"), action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         app.addItem(.separator())
-        app.addItem(withTitle: "Encerrar o Discko", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        app.addItem(withTitle: tr("Encerrar o Discko"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let edit = sub("Editar", in: bar)
-        for (t, a, k) in [("Recortar", #selector(NSText.cut(_:)), "x"), ("Copiar", #selector(NSText.copy(_:)), "c"), ("Colar", #selector(NSText.paste(_:)), "v"), ("Selecionar tudo", #selector(NSText.selectAll(_:)), "a")] { edit.addItem(withTitle: t, action: a, keyEquivalent: k) }
+        for (t, a, k) in [("Recortar", #selector(NSText.cut(_:)), "x"), ("Copiar", #selector(NSText.copy(_:)), "c"), ("Colar", #selector(NSText.paste(_:)), "v"), ("Selecionar tudo", #selector(NSText.selectAll(_:)), "a")] { edit.addItem(withTitle: tr(t), action: a, keyEquivalent: k) }
         edit.addItem(.separator()); add("Buscar…", #selector(search), key: "f", to: edit)
         for t in ["Reprodução", "Visual"] { let m = sub(t, in: bar); m.delegate = self; menuNeedsUpdate(m) }
         let win = sub("Janela", in: bar)
         add("Mostrar o Discko", #selector(show), key: "0", to: win)
-        win.addItem(withTitle: "Minimizar", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        win.addItem(withTitle: tr("Minimizar"), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         add("Fechar", #selector(closeWindow), key: "w", to: win)
         NSApp.windowsMenu = win
         return bar
@@ -374,9 +374,9 @@ final class App: NSObject, NSMenuItemValidation, NSApplicationDelegate, NSMenuDe
         menu.removeAllItems()
         func crackle() { add("Chiado de vinil", #selector(toggleCrackle), on: prefs.bool(forKey: "crackle"), to: menu) }
         switch menu.title {
-        case "Reprodução":
+        case tr("Reprodução"):
             playback(menu, keys: true); menu.addItem(.separator()); crackle(); sources(menu)
-        case "Visual":
+        case tr("Visual"):
             add(mode == "cheia" ? "Sair da tela cheia" : "Tela cheia", #selector(toggleFull), key: "f", mods: [.command, .control], to: menu)
             add("Próximo monitor", #selector(nextScreen), key: "m", mods: [.command, .shift], to: menu)
             menu.addItem(.separator()); looks(menu)
@@ -389,7 +389,7 @@ final class App: NSObject, NSMenuItemValidation, NSApplicationDelegate, NSMenuDe
             add("Escolher app de música…", #selector(chooseApp), to: menu)
             if account.on { add("Sair da conta do Spotify", #selector(logOut), to: menu) }
             add("Ajustes…", #selector(openSettings), key: ",", to: menu)
-            menu.addItem(withTitle: "Sair", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+            menu.addItem(withTitle: tr("Sair"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         }
     }
 
@@ -413,6 +413,10 @@ final class App: NSObject, NSMenuItemValidation, NSApplicationDelegate, NSMenuDe
     private func intro(_ p: Intro.Page) { front { self.view.openIntro(self, p); self.introMoved() } }
     @objc func openConnect() { intro(.guide(Account.fromSpotifast == nil ? 1 : 0)) }
     @objc func chooseApp() { intro(.apps) }
+    func setLanguage(_ id: String) {
+        prefs.set(id, forKey: "idioma"); Tongue.reload()
+        NSApp.mainMenu = mainMenu(); playlists.forget(); view.retell(); player.refresh(force: true)
+    }
     @objc func replay() { intro(.hello) }
     @objc func logOut() { account.disconnect(); intro(.apps) }
     /// Em tela cheia a abertura cobre a barra do Mac; no guia ela volta ao normal, porque o navegador abre por cima.

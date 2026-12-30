@@ -3,7 +3,7 @@ import AppKit
 /// Continuação da sala por cima da barra de menus, com uma hora discreta. Copia o que a cena desenha.
 final class TopView: NSView {
     let plates = Still(), weather = Still(), dusk = Still(), time = Still()
-    private var said = ""
+    private var said = "", minute = 0
     override var isFlipped: Bool { true }
     override init(frame: NSRect) {
         super.init(frame: frame); wantsLayer = true; layer?.masksToBounds = true
@@ -12,10 +12,11 @@ final class TopView: NSView {
     }
     required init?(coder: NSCoder) { nil }
     func tell(force: Bool = false) {
-        let f = DateFormatter(); f.locale = Locale(identifier: "pt_BR"); f.setLocalizedDateFormatFromTemplate("EEE d MMM"); let day = f.string(from: Date()).replacingOccurrences(of: ".", with: "")
-        f.dateFormat = "HH:mm"; let now = day + "   " + f.string(from: Date())
+        let m = Int(Date().timeIntervalSince1970 / 60); guard m != minute || force else { return } // o texto só muda de minuto em minuto
+        let f = DateFormatter(); f.locale = Tongue.locale; f.setLocalizedDateFormatFromTemplate("EEE d MMM"); let day = f.string(from: Date()).replacingOccurrences(of: ".", with: "")
+        f.dateFormat = Tongue.hour; let now = day + "   " + f.string(from: Date())
         guard now != said || force, bounds.width > 1 else { return }
-        said = now
+        said = now; minute = m
         let t = NSAttributedString(string: now, attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor(srgbRed: 1, green: 0.96, blue: 0.9, alpha: 0.78)]), z = t.size(), sc = window?.backingScaleFactor ?? 2
         let size = CGSize(width: ceil(z.width), height: ceil(z.height))
         time.contents = sheet(Int(size.width * sc), Int(size.height * sc)) { c in
@@ -28,7 +29,7 @@ final class TopView: NSView {
 
 /// Janela fina acima da barra de menus. Some quando o mouse chega ao topo ou outra janela ocupa a tela.
 final class TopStrip {
-    private var window: NSWindow?, timer: Timer?, beats = 0, near = 0.0, crowded = false, shown = false
+    private var window: NSWindow?, timer: Timer?, ears: [Any] = [], brisk = false, mouse = NSPoint.zero, moved = 0.0, checked = 0.0, near = 0.0, crowded = false, shown = false
     private weak var room: NSWindow?
     private let view: TopView
     init(_ v: TopView) { view = v }
@@ -46,20 +47,34 @@ final class TopStrip {
         }
         if window?.frame != f { window?.setFrame(f, display: true); view.tell(force: true) }
         if timer == nil {
-            let t = Timer(timeInterval: 0.15, repeats: true) { [weak self] _ in self?.look() }
-            t.tolerance = 0.05; RunLoop.main.add(t, forMode: .common); timer = t; beats = 0
+            pace(true)
         }
-        look()
+        checked = 0; look()
     }
-    private func stop() { timer?.invalidate(); timer = nil; window?.orderOut(nil); window?.contentView = nil; window = nil; shown = false }
+    /// Com o mouse andando olha várias vezes por segundo; com ele parado, uma, e o primeiro movimento acorda.
+    /// Os avisos do mouse só ficam ligados nessa hora: chegam a centenas por segundo.
+    private func pace(_ fast: Bool) {
+        guard timer == nil || fast != brisk else { return }
+        brisk = fast; timer?.invalidate()
+        let t = Timer(timeInterval: fast ? 0.15 : 1, repeats: true) { [weak self] _ in self?.look() }
+        t.tolerance = fast ? 0.05 : 0.3; RunLoop.main.add(t, forMode: .common); timer = t
+        ears.forEach(NSEvent.removeMonitor); ears = []
+        if fast { return }
+        let kinds: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged]
+        ears = [NSEvent.addGlobalMonitorForEvents(matching: kinds) { [weak self] _ in self?.stirred() },
+                NSEvent.addLocalMonitorForEvents(matching: kinds) { [weak self] e in self?.stirred(); return e }].compactMap { $0 }
+    }
+    private func stirred() { if !brisk, timer != nil { moved = CACurrentMediaTime(); pace(true) } }
+    private func stop() { timer?.invalidate(); timer = nil; ears.forEach(NSEvent.removeMonitor); ears = []; window?.orderOut(nil); window?.contentView = nil; window = nil; shown = false }
 
     private func look() {
         guard let window, let room else { return stop() }
-        if beats % 7 == 0 { crowded = busy(room) }
-        beats += 1
-        let m = NSEvent.mouseLocation, f = window.frame, t = CACurrentMediaTime()
+        let m = NSEvent.mouseLocation, f = window.frame, t = CACurrentMediaTime(), seen = room.isVisible && room.occlusionState.contains(.visible)
+        if m != mouse { mouse = m; moved = t }
+        pace(t - moved < 2)
+        if seen, t - checked > 0.95 { checked = t; crowded = busy(room) }
         if f.insetBy(dx: 0, dy: -3).contains(m) || (f.minX...f.maxX).contains(m.x) && m.y >= f.maxY - 1 && m.y <= f.maxY + 2 { near = t }
-        let want = !crowded && t - near > 0.7 && room.isVisible && room.alphaValue > 0.5 && room.occlusionState.contains(.visible)
+        let want = !crowded && t - near > 0.7 && seen && room.alphaValue > 0.5
         if want { view.tell() }
         guard want != shown else { return }
         shown = want

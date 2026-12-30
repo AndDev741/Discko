@@ -29,20 +29,20 @@ final class Panel: NSView {
         let p = app.prefs, taste = Taste(p), w: CGFloat = 348, m: CGFloat = 16, at = scroll.contentView.bounds.origin
         page.subviews.forEach { $0.removeFromSuperview() }
         var y: CGFloat = 20, card = Page(), cy: CGFloat = 0; let cw = w - 2 * m
-        let t = words("Ajustes", 22, .bold); t.frame.origin = CGPoint(x: m + 4, y: y); page.addSubview(t)
+        let t = words(tr("Ajustes"), 22, .bold); t.frame.origin = CGPoint(x: m + 4, y: y); page.addSubview(t)
         let x = IconButton("xmark", "Fechar", size: 12) { [weak self] in self?.close() }; x.frame = CGRect(x: w - m - 30, y: y, width: 30, height: 30); x.lit = true; page.addSubview(x); y += 44
         func open(_ name: String) {
-            let l = words(name.uppercased(), 11, .bold, 0.5); l.frame.origin = CGPoint(x: m + 6, y: y); page.addSubview(l); y = l.frame.maxY + 7
+            let l = words(tr(name).uppercased(), 11, .bold, 0.5); l.frame.origin = CGPoint(x: m + 6, y: y); page.addSubview(l); y = l.frame.maxY + 7
             card = Page(frame: CGRect(x: m, y: y, width: cw, height: 0)); card.wantsLayer = true; card.layer?.backgroundColor = rgba(255, 255, 255, 0.07); card.layer?.cornerRadius = 18; page.addSubview(card); cy = 6
         }
         func shut() { cy += 6; card.frame.size.height = cy; y = card.frame.maxY + 18 }
         func line(_ name: String, _ sub: String? = nil, _ v: NSView? = nil) {
-            let l = words(name, 13, .medium, 0.95), h: CGFloat = sub == nil ? 40 : 54; l.frame.origin = CGPoint(x: 14, y: cy + (sub == nil ? 12 : 9)); card.addSubview(l)
-            if let sub { let s = words(sub, 11, .regular, 0.55); s.frame = CGRect(x: 14, y: cy + 28, width: cw - 28 - (v?.frame.width ?? 0) - 8, height: 15); s.lineBreakMode = .byTruncatingTail; s.toolTip = sub; card.addSubview(s) }
+            let l = words(tr(name), 13, .medium, 0.95), h: CGFloat = sub == nil ? 40 : 54; l.frame.origin = CGPoint(x: 14, y: cy + (sub == nil ? 12 : 9)); card.addSubview(l)
+            if let sub = sub.map({ tr($0) }) { let s = words(sub, 11, .regular, 0.55); s.frame = CGRect(x: 14, y: cy + 28, width: cw - 28 - (v?.frame.width ?? 0) - 8, height: 15); s.lineBreakMode = .byTruncatingTail; s.toolTip = sub; card.addSubview(s) }
             if let v { v.frame.origin = CGPoint(x: cw - 14 - v.frame.width, y: cy + (h - v.frame.height) / 2); card.addSubview(v) }; cy += h
         }
         func slide(_ name: String, _ f: CGFloat, _ say: @escaping (CGFloat) -> String, live: Bool = true, _ act: @escaping (CGFloat) -> Void) {
-            let l = words(name, 13, .medium, 0.95), v = words(say(f), 12, .medium, 0.6), s = Slider(name); l.frame.origin = CGPoint(x: 14, y: cy + 9); card.addSubview(l)
+            let l = words(tr(name), 13, .medium, 0.95), v = words(say(f), 12, .medium, 0.6), s = Slider(name); l.frame.origin = CGPoint(x: 14, y: cy + 9); card.addSubview(l)
             v.alignment = .right; v.frame = CGRect(x: cw - 134, y: cy + 10, width: 120, height: 16); card.addSubview(v); s.frame = CGRect(x: 14, y: cy + 30, width: cw - 28, height: 24); s.value = f; card.addSubview(s)
             s.move = { v.stringValue = say($0); if live { act($0) } }; s.done = { v.stringValue = say($0); act($0) }; cy += 60
         }
@@ -53,11 +53,11 @@ final class Panel: NSView {
         var bx: CGFloat = 10; let bw = (cw - 20) / CGFloat(Self.sources.count)
         for (name, id) in Self.sources {
             let s: Source? = id == "spotifast" ? app.player.fast : id == "spotify" ? app.player.official : id == "music" ? app.player.apple : nil
-            let b = AppButton(frame: CGRect(x: bx, y: cy + 4, width: bw, height: 74)); b.set(name, s == nil ? NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil) : s?.installed.map { NSWorkspace.shared.icon(forFile: $0.path) }, on: app.player.choice == id) { [weak self] in app.setPlayer(id); self?.fill() }
+            let b = AppButton(frame: CGRect(x: bx, y: cy + 4, width: bw, height: 74)); b.set(tr(name), s == nil ? NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil) : s?.installed.map { NSWorkspace.shared.icon(forFile: $0.path) }, on: app.player.choice == id) { [weak self] in app.setPlayer(id); self?.fill() }
             b.isEnabled = s == nil || s?.installed != nil; b.alphaValue = b.isEnabled ? 1 : 0.35; card.addSubview(b); bx += bw
         }
         cy += 82
-        let on = app.account.on; line("Conta do Spotify", on ? "Conectada: fila e busca" : "Pra ver a fila e buscar", GlassButton(on ? "Sair" : "Conectar", size: 12) { on ? app.logOut() : app.openConnect() }); shut()
+        let on = app.account.on; line("Conta do Spotify", on ? "Conectada: fila e busca" : "Pra ver a fila e buscar", GlassButton(on ? Tongue.english ? "Log out" : "Sair" : "Conectar", size: 12) { on ? app.logOut() : app.openConnect() }); shut()
 
         open("Sala")
         let tw = (cw - 12) / 4
@@ -78,8 +78,16 @@ final class Panel: NSView {
 
         open("Descanso"); let last = CGFloat(Self.waits.count - 1)
         func wait(_ f: CGFloat) -> Int { Self.waits[Int((f * last).rounded())] }
-        slide("Relógio com a música parada", CGFloat(Self.waits.firstIndex(of: app.restMinutes) ?? 4) / last, { let n = wait($0); return n == 0 ? "Nunca" : n == 60 ? "1 hora" : "\(n) min" }) { p.set(wait($0), forKey: "descanso"); app.configure() }
+        slide("Relógio com a música parada", CGFloat(Self.waits.firstIndex(of: app.restMinutes) ?? 4) / last, { let n = wait($0); return n == 0 ? tr("Nunca") : n == 60 ? tr("1 hora") : "\(n) min" }) { p.set(wait($0), forKey: "descanso"); app.configure() }
         slide("Escurecer a sala", CGFloat(taste.dark - 40) / 60, { "\(percent(40, $0))%" }) { p.set(percent(40, $0), forKey: "escuro"); app.configure(); app.view.peekRest() }; shut()
+
+        open("Idioma")
+        let tongues = [("Automático", "auto"), ("Português", "pt"), ("English", "en")].map { name, id in
+            GlassButton(name, main: Tongue.choice == id, size: 11.5) { [weak self] in app.setLanguage(id); self?.fill() }
+        }
+        let gap: CGFloat = 6; var lx = ((card.bounds.width - tongues.reduce(-gap) { $0 + $1.frame.width + gap }) / 2).rounded()
+        for b in tongues { b.frame.origin = CGPoint(x: lx, y: cy + 6); card.addSubview(b); lx += b.frame.width + gap }
+        cy += 45; shut()
 
         open("Mac")
         flip("Abrir ao iniciar o Mac", nil, SMAppService.mainApp.status == .enabled) { _ in app.toggleLogin() }

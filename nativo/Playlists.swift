@@ -24,6 +24,8 @@ final class Playlists {
     private var homes: [String: (artist: String?, album: String?)] = [:], houses: [String: [String: (artist: String?, album: String?)]] = [:]
     func home(_ title: String, _ seconds: Double, cutBy artist: String? = nil) -> (track: String, artist: String?, album: String?)? { id(title, seconds, cutBy: artist).map { ("spotify:track:" + $0, homes[$0]?.artist, homes[$0]?.album) } }
 
+    /// Trocou o idioma: relê tudo, porque "32 músicas" já vem escrito.
+    func forget() { asked = -1000; queue.async { self.stamps = [:] } }
     /// Olha no máximo a cada 20 s e só relê o arquivo que mudou.
     func changed(_ done: @escaping ([Crate]) -> Void) {
         let t = CACurrentMediaTime(); guard t - asked > 20 else { return }
@@ -86,7 +88,7 @@ final class Playlists {
         var left = Dictionary(items.map { ($0["uri"] as? String ?? "", $0) }, uniquingKeysWith: { a, _ in a }), out: [Info] = []
         for e in root {
             if e as? String == "FolderEnd" { out.append(["end": true]) }
-            else if let f = (e as? Info)?["FolderStart"] as? Info { out.append(["folder": f["name"] as? String ?? "Pasta", "id": f["id"] as? String ?? ""]) }
+            else if let f = (e as? Info)?["FolderStart"] as? Info { out.append(["folder": f["name"] as? String ?? tr("Pasta"), "id": f["id"] as? String ?? ""]) }
             else if let u = (e as? Info)?["Playlist"] as? String, let i = left.removeValue(forKey: u) { out.append(i) }
         }
         return items.filter { left[$0["uri"] as? String ?? ""] != nil } + out // as que ainda não têm lugar vêm primeiro
@@ -124,10 +126,10 @@ final class Playlists {
         let fit = pics.filter { wide($0) >= 300 }.min { wide($0) < wide($1) } ?? pics.max { wide($0) < wide($1) }
         let who = (r["artists"] as? [Info] ?? []).compactMap { $0["name"] as? String }.joined(separator: ", "), under: String
         switch kind {
-        case "playlist": under = ((r["items"] as? Info)?["total"] as? Int).map { $0 == 0 ? "" : $0 == 1 ? "1 música" : "\($0) músicas" } ?? "Playlist"
-        case "artist": under = "Artista"
+        case "playlist": under = ((r["items"] as? Info)?["total"] as? Int).map { $0 == 0 ? "" : $0 == 1 ? tr("1 música") : tr("%@ músicas", $0) } ?? "Playlist"
+        case "artist": under = tr("Artista")
         case "show": under = r["publisher"] as? String ?? "Podcast"
-        case "album": under = "Álbum · " + who
+        case "album": under = tr("Álbum · %@", who)
         default: under = who
         }
         return ["uri": uri, "title": name, "album": album?["name"] as? String ?? name, "artist": under, "art": fit?["url"] as? String ?? "", "kind": kind, "ms": r["duration_ms"] as? Int ?? 0]

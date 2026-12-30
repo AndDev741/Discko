@@ -81,14 +81,14 @@ final class Intro: NSView, NSTextFieldDelegate {
     private func apps() {
         guard let app else { return }
         let p = app.player, all: [(String, String, Source, Int)] = [("Spotifast", "spotifast", p.fast, 0x3f9a63), ("Spotify", "spotify", p.official, 0x2b3a33), ("Apple Music", "music", p.apple, 0xc9404f)]
-        let side = min(bounds.width / 4.7, bounds.height * 0.34), gap = side * 0.34, w = side * 3 + gap * 2, t = words("Onde você ouve música?", max(22, min(46, bounds.width * 0.036)), .bold)
+        let side = min(bounds.width / 4.7, bounds.height * 0.34), gap = side * 0.34, w = side * 3 + gap * 2, t = words(tr("Onde você ouve música?"), max(22, min(46, bounds.width * 0.036)), .bold)
         center(t, bounds.height * 0.13); let y = max(t.frame.maxY + side * 0.55, bounds.height * 0.4)
         for (i, (name, id, s, color)) in all.enumerated() {
-            let r = Record(side, name, s.installed.map { NSWorkspace.shared.icon(forFile: $0.path) }, color, state: s.installed == nil ? "Não instalado" : s.app != nil ? "Aberto agora" : "Instalado", live: s.app != nil) { [weak self] in self?.choose(id) }
+            let r = Record(side, name, s.installed.map { NSWorkspace.shared.icon(forFile: $0.path) }, color, state: tr(s.installed == nil ? "Não instalado" : s.app != nil ? "Aberto agora" : "Instalado"), live: s.app != nil) { [weak self] in self?.choose(id) }
             r.on = s.installed != nil; r.frame.origin = CGPoint(x: ((bounds.width - w) / 2 + CGFloat(i) * (side + gap)).rounded(), y: y.rounded()); stage.addSubview(r); records.append(r)
         }
         let b = center(GlassButton("Detectar sozinho") { [weak self] in self?.choose("auto") }, min(bounds.height - 96, y + side + 100))
-        center(words("Dá pra trocar depois nos Ajustes.", 12, .regular, 0.5), b + 14)
+        center(words(tr("Dá pra trocar depois nos Ajustes."), 12, .regular, 0.5), b + 14)
     }
     func choose(_ id: String) {
         guard let app else { return }
@@ -104,13 +104,13 @@ final class Intro: NSView, NSTextFieldDelegate {
         var y = bounds.height * (tall ? 0.1 : 0.24)
         func add(_ v: NSView, _ gap: CGFloat) { v.frame.origin = CGPoint(x: x, y: y.rounded()); stage.addSubview(v); y = v.frame.maxY + gap }
         func row(_ v: [NSView], _ gap: CGFloat) { let r = Stage(frame: .zero); var a: CGFloat = 0, h: CGFloat = 0; for b in v { b.frame.origin = CGPoint(x: a, y: 0); a = b.frame.maxX + 12; h = max(h, b.frame.height); r.addSubview(b) }; r.frame.size = CGSize(width: a, height: h); add(r, gap) }
-        add(words(step == 0 ? "SPOTIFY" : "PASSO \(step) DE 3", 12, .bold, 0.55), 10)
+        add(words(step == 0 ? "SPOTIFY" : tr("PASSO %@ DE 3", step), 12, .bold, 0.55), 10)
         let title = ["Falta só entrar", "Crie seu app no Spotify", "Cole este endereço", "Cole o Client ID"][step]
         let body = ["Você já criou um app pro Spotifast, e ele serve aqui também. Entrar libera a fila e a busca. A senha fica no site do Spotify.",
                     "Cada pessoa usa o próprio app, de graça. No painel, clique em Create app e use o nome e a descrição que quiser. A conta precisa ser Premium.",
                     "No formulário, cole em Redirect URIs. Depois marque Web API, aceite os termos e salve.",
                     "Ele aparece na página do app que você acabou de criar. Não é senha, só identifica o app."][step]
-        add(words(title, big, .bold, 1, wrap: w), 14); add(words(body, 16, .regular, 0.75, wrap: w), 28)
+        add(words(tr(title), big, .bold, 1, wrap: w), 14); add(words(tr(body), 16, .regular, 0.75, wrap: w), 28)
         func input(_ text: String) {
             let box = Stage(frame: CGRect(x: 0, y: 0, width: min(w, 400), height: 48)), g = pane(24); g.frame = box.bounds; box.addSubview(g)
             field = NSTextField(string: text); field.isBordered = false; field.drawsBackground = false; field.focusRingType = .none; field.font = .monospacedSystemFont(ofSize: 14, weight: .medium); field.textColor = .white
@@ -123,7 +123,7 @@ final class Intro: NSView, NSTextFieldDelegate {
             row([GlassButton("Abrir o painel", main: true) { NSWorkspace.shared.open(URL(string: "https://developer.spotify.com/dashboard")!) }, GlassButton("Já abri") { [weak self] in self?.go(.guide(2)) }], 30)
         case 2:
             let box = Stage(frame: CGRect(x: 0, y: 0, width: min(w, 330), height: 48)), g = pane(24), u = words(Account.redirect, 14, .medium); u.font = .monospacedSystemFont(ofSize: 14, weight: .medium); u.sizeToFit(); g.frame = box.bounds; box.addSubview(g); u.frame.origin = CGPoint(x: 20, y: 15); box.addSubview(u); add(box, 20)
-            var copy: GlassButton!; copy = GlassButton("Copiar", main: true) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(Account.redirect, forType: .string); copy.title = "Copiado" }
+            var copy: GlassButton!; copy = GlassButton("Copiar", main: true) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(Account.redirect, forType: .string); copy.title = tr("Copiado") }
             row([copy, GlassButton("Já colei e salvei") { [weak self] in self?.go(.guide(3)) }], 30)
         default:
             input(!typed.isEmpty ? typed : step == 0 ? Account.fromSpotifast ?? "" : app.account.client); row(step == 0 ? [enter, GlassButton("Usar outro app") { [weak self] in self?.field.stringValue = ""; self?.go(.guide(1)) }] : [enter], 18)
@@ -140,10 +140,10 @@ final class Intro: NSView, NSTextFieldDelegate {
     /// A conta mudou: mostra o recado ou segue.
     func heard() {
         guard let app, case .guide = page else { return }
-        if app.account.on { go(.done) } else { note.stringValue = app.account.note }
+        if app.account.on { go(.done) } else { note.stringValue = tr(app.account.note) }
     }
     private func finish() {
-        let t = words("Bom som.", max(30, min(64, bounds.width * 0.05)), .bold); center(t, (bounds.height - t.frame.height) / 2)
+        let t = words(tr("Bom som."), max(30, min(64, bounds.width * 0.05)), .bold); center(t, (bounds.height - t.frame.height) / 2)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) { [weak self] in self?.leave() }
     }
     func quiet() { hiss.on = false }

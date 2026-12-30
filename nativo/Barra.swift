@@ -12,11 +12,14 @@ final class IconButton: NSButton {
     private var size: CGFloat = 16
     private(set) var symbol = ""
 
+    private var label = ""
+    /// Trocou o idioma.
+    func retell() { setAccessibilityLabel(tr(label)) }
     convenience init(_ symbol: String, _ label: String, size: CGFloat = 16, act: @escaping () -> Void) {
         self.init(frame: .zero)
         self.act = act; self.size = size
         isBordered = false; imagePosition = .imageOnly; refusesFirstResponder = true; wantsLayer = true
-        setAccessibilityLabel(label); target = self; action = #selector(fire)
+        self.label = label; retell(); target = self; action = #selector(fire)
         contentTintColor = base; icon(symbol)
     }
     @objc private func fire() { act() }
@@ -44,7 +47,7 @@ final class Slider: NSView {
         wantsLayer = true
         for l in [rail, fillBar] { l.actions = ["bounds": NSNull(), "position": NSNull(), "cornerRadius": NSNull()]; layer?.addSublayer(l) }
         rail.backgroundColor = rgba(255, 255, 255, 0.24); fillBar.backgroundColor = rgba(255, 255, 255)
-        setAccessibilityElement(true); setAccessibilityRole(.slider); setAccessibilityLabel(label)
+        setAccessibilityElement(true); setAccessibilityRole(.slider); setAccessibilityLabel(tr(label))
     }
     required init?(coder: NSCoder) { nil }
     var lit = false { didSet { if lit != oldValue { place() } } }
@@ -91,6 +94,7 @@ final class Bar: NSView, NSPopoverDelegate {
     /// Aparelho onde a música está saindo; nil quando a fonte não deixa trocar.
     /// O DJ está tocando: aparece o botão dele, e aleatório e repetir não valem.
     var dj = false { didSet { guard dj != oldValue else { return }; for b in [shuffle!, again!] { b.isEnabled = !dj; b.alphaValue = dj ? 0.35 : 1 }; needsLayout = true } }
+    func retell() { buttons.forEach { $0.retell() }; track.setAccessibilityLabel(tr("Posição da música")); volume.setAccessibilityLabel(tr("Volume")) }
     var outlet: String? { didSet { if (outlet == nil) != (oldValue == nil) { needsLayout = true } } }
     private(set) var popover: NSPopover?
     static let amber = NSColor(srgbRed: 1, green: 0.71, blue: 0.42, alpha: 1)
@@ -159,15 +163,15 @@ final class Bar: NSView, NSPopoverDelegate {
     private var tipped: IconButton?, tipWait: Timer?
     private func hint(_ b: IconButton) -> String {
         switch b {
-        case shuffle: return b.on ? "Aleatório ligado" : "Aleatório"
-        case again: return !b.on ? "Repetir" : b.symbol == "repeat.1" ? "Repetindo esta música" : "Repetindo a lista"
-        case play: return b.symbol == "pause.fill" ? "Pausar" : "Tocar"
-        case words: return b.on ? "Esconder a letra" : "Letra na parede"
-        case devices: return outlet.flatMap { $0.isEmpty ? nil : "Tocando em \($0)" } ?? "Onde tocar"
-        case pin: return b.on ? "Soltar o player" : "Fixar o player"
-        case like: return b.on ? "Tirar dos curtidos" : "Curtir"
-        case full: return b.symbol.contains("down.right.and") ? "Sair da tela cheia" : "Tela cheia"
-        case mute: return b.symbol == "speaker.slash" ? "Ligar o som" : "Mudo"
+        case shuffle: return tr(b.on ? "Aleatório ligado" : "Aleatório")
+        case again: return tr(!b.on ? "Repetir" : b.symbol == "repeat.1" ? "Repetindo esta música" : "Repetindo a lista")
+        case play: return tr(b.symbol == "pause.fill" ? "Pausar" : "Tocar")
+        case words: return tr(b.on ? "Esconder a letra" : "Letra na parede")
+        case devices: return outlet.flatMap { $0.isEmpty ? nil : tr("Tocando em %@", $0) } ?? tr("Onde tocar")
+        case pin: return tr(b.on ? "Soltar o player" : "Fixar o player")
+        case like: return tr(b.on ? "Tirar dos curtidos" : "Curtir")
+        case full: return b.symbol.contains("down.right.and") ? tr("Sair da tela cheia") : tr("Tela cheia")
+        case mute: return b.symbol == "speaker.slash" ? tr("Ligar o som") : tr("Mudo")
         default: return b.accessibilityLabel() ?? ""
         }
     }
@@ -216,7 +220,7 @@ final class Bar: NSView, NSPopoverDelegate {
             b.set(d) { [weak p] in p?.close(); if !d.active { pick(d.id) } }
             v.addSubview(b)
         }
-        if all.isEmpty { let l = NSTextField(labelWithString: "Nenhum aparelho por perto"); l.textColor = .secondaryLabelColor; l.alignment = .center; l.frame = CGRect(x: 0, y: 18, width: w, height: 18); v.addSubview(l) }
+        if all.isEmpty { let l = NSTextField(labelWithString: tr("Nenhum aparelho por perto")); l.textColor = .secondaryLabelColor; l.alignment = .center; l.frame = CGRect(x: 0, y: 18, width: w, height: 18); v.addSubview(l) }
         c.view = v; p.contentViewController = c; p.behavior = .transient; p.appearance = NSAppearance(named: .darkAqua)
         p.delegate = self; p.show(relativeTo: devices.bounds, of: devices, preferredEdge: .minY); popover = p
     }
@@ -241,12 +245,12 @@ final class ThemeButton: NSButton {
     private let dot = CAGradientLayer(), halo = CALayer()
     func set(_ t: Theme, _ pair: [CGColor], on: Bool, _ act: @escaping () -> Void) {
         self.act = act; target = self; action = #selector(fire); isBordered = false; title = ""; wantsLayer = true; focusRingType = .none
-        setAccessibilityLabel(t.title); toolTip = t.id == "auto" ? "Manhã de dia, noite depois das 17h" : t.id == "capa" ? "A sala pega as cores do disco que está tocando" : nil
+        setAccessibilityLabel(tr(t.title)); toolTip = t.id == "auto" ? tr("Manhã de dia, noite depois das 17h") : t.id == "capa" ? tr("A sala pega as cores do disco que está tocando") : nil
         halo.frame = CGRect(x: bounds.midX - 23, y: 5, width: 46, height: 46); halo.cornerRadius = 23; halo.borderWidth = 2; halo.borderColor = rgba(255, 255, 255, on ? 0.95 : 0)
         dot.frame = CGRect(x: bounds.midX - 18, y: 10, width: 36, height: 36); dot.cornerRadius = 18; dot.colors = pair; dot.startPoint = .zero; dot.endPoint = CGPoint(x: 1, y: 1)
         if t.id == "auto" { dot.locations = [0.5, 0.5] }
         dot.borderWidth = 0.5; dot.borderColor = rgba(255, 255, 255, 0.3)
-        let name = NSTextField(labelWithString: t.title); name.font = .systemFont(ofSize: 11, weight: on ? .semibold : .regular); name.textColor = NSColor(white: 1, alpha: on ? 1 : 0.75); name.alignment = .center
+        let name = NSTextField(labelWithString: tr(t.title)); name.font = .systemFont(ofSize: 11, weight: on ? .semibold : .regular); name.textColor = NSColor(white: 1, alpha: on ? 1 : 0.75); name.alignment = .center
         name.frame = CGRect(x: 0, y: 56, width: bounds.width, height: 16)
         layer?.addSublayer(halo); layer?.addSublayer(dot); addSubview(name)
     }

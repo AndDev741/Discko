@@ -245,7 +245,7 @@ final class DJ {
             if ended || t.timeIntervalSince(kick) < 8 { since = t }
         }
         guard let since, t.timeIntervalSince(since) < 45 else { return i }
-        return ["status": "track", "playing": true, "key": "dj", "title": "DJ X", "artist": "Falando agora", "album": "", "position": 0, "duration": 0, "volume": i["volume"] ?? was?["volume"] ?? 50,
+        return ["status": "track", "playing": true, "key": "dj", "title": "DJ X", "artist": tr("Falando agora"), "album": "", "position": 0, "duration": 0, "volume": i["volume"] ?? was?["volume"] ?? 50,
                 "shuffle": false, "repeat": "off", "art": art.isEmpty ? i["art"] ?? was?["art"] ?? "" : art, "device": i["device"] ?? "", "dj": true, "talk": true]
     }
 }
@@ -318,7 +318,9 @@ final class Player {
     private var active: Source?, pending = false, ticks = 0
     /// Janela coberta ou escondida: lê a cada 5 s em vez de 1 s.
     var relaxed = false { didSet { if oldValue && !relaxed { refresh(force: true) } } }
-    private var beats = 0
+    private var beats = 0, lively = Date()
+    /// Parada há um tempinho: pergunta na metade do ritmo. Com o Spotifast na frente não, porque ele não avisa quando dão o play.
+    private var idle: Bool { -lively.timeIntervalSinceNow > 10 && NSWorkspace.shared.frontmostApplication?.bundleIdentifier != fast.bundleID }
     /// Última faixa tocada: fechar o app de música só pausa a sala, e ela continua no prato da próxima vez.
     private var held: Info? = UserDefaults.standard.dictionary(forKey: "ultima"), heldAt = Date()
     private func keep(_ i: Info) {
@@ -349,7 +351,7 @@ final class Player {
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             guard let self else { return }
             self.beats += 1
-            if !self.relaxed || self.beats % 5 == 0 { self.refresh() }
+            if self.beats % (self.relaxed ? 5 : self.idle ? 2 : 1) == 0 { self.refresh() }
         }
         timer.tolerance = 0.2
         RunLoop.main.add(timer, forMode: .common)
@@ -367,6 +369,7 @@ final class Player {
             if s !== fast, i["dj"] != nil { i["dj"] = nil }
             i["app"] = name(target); i["closed"] = target.app == nil
             if i["status"] as? String == "track", i["talk"] == nil { if i["playing"] as? Bool == true || held?["key"] as? String != i["key"] as? String { keep(i) } else { held = i } }
+            if i["playing"] as? Bool == true { lively = Date() }
             onChange?(i)
         }
         if let only: Source = choice == "spotify" ? official : choice == "music" ? apple : nil {
@@ -407,7 +410,7 @@ final class Player {
     var speaksSpotify: Bool { !(target is AppleMusic) }
     func send(_ c: Command) {
         if case .volume = c { return target.send(c) {} }
-        if target is Spotifast { dj.sent(c) }
+        lively = Date(); if target is Spotifast { dj.sent(c) }
         target.send(c) { [weak self] in
             for d in [0.15, 0.7] { DispatchQueue.main.asyncAfter(deadline: .now() + d) { self?.refresh(force: true) } }
         }

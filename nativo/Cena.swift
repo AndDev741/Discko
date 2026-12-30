@@ -72,7 +72,7 @@ final class Edge: NSView, Tappable {
     init() {
         super.init(frame: .zero); wantsLayer = true; appearance = NSAppearance(named: .darkAqua); addSubview(glass)
         for i in icons { i.contentTintColor = NSColor(white: 1, alpha: 0.7); addSubview(i) }
-        setAccessibilityElement(true); setAccessibilityRole(.button); setAccessibilityLabel("Abrir a biblioteca e a busca")
+        setAccessibilityElement(true); setAccessibilityRole(.button); setAccessibilityLabel(tr("Abrir a biblioteca e a busca"))
     }
     required init?(coder: NSCoder) { nil }
     var act: () -> Void = {}
@@ -129,8 +129,6 @@ final class SceneView: NSView {
         bar.track.done = { [weak self] p in guard let self else { return }; seek(Double(p) * duration) }
         bar.volume.move = { [weak self] p in self?.setVol(Int((p * 100).rounded())) }
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
-        let t = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in self?.creep() }
-        t.tolerance = 0.15; RunLoop.main.add(t, forMode: .common)
         setCard()
     }
     required init?(coder: NSCoder) { nil }
@@ -307,7 +305,7 @@ final class SceneView: NSView {
             guard let v else { DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in if let self, versesOf == key { versesOf = ""; findWords() } }; return }
             verses = v
             if v.isEmpty { // avisa e some
-                wall.set([Verse(at: 0, text: "Sem letra pra essa música")]); wall.show(0, animated: false)
+                wall.set([Verse(at: 0, text: tr("Sem letra pra essa música"))]); wall.show(0, animated: false)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in if let self, versesOf == key, verses.isEmpty { wall.set([]) } }
             } else { wall.set(v); sing() }
         }
@@ -386,12 +384,12 @@ final class SceneView: NSView {
         let t = Timer(timeInterval: 60.2 - Date().timeIntervalSince1970.truncatingRemainder(dividingBy: 60), repeats: false) { [weak self] _ in self?.showHour() }
         minute?.invalidate(); minute = t; RunLoop.main.add(t, forMode: .common)
         guard visible || hours.contents == nil, let p = painter else { return }
-        let f = DateFormatter(); f.locale = Locale(identifier: "pt_BR")
+        let f = DateFormatter(); f.locale = Tongue.locale
         func say(_ format: String, _ size: CGFloat, _ w: NSFont.Weight, _ a: CGFloat) -> NSAttributedString {
             f.dateFormat = format
             return NSAttributedString(string: f.string(from: Date()), attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: w), .foregroundColor: NSColor(srgbRed: 1, green: 0.95, blue: 0.88, alpha: a)])
         }
-        let u = min(bounds.width, bounds.height), big = say("HH:mm", u * 0.2, .thin, 0.95), small = say("EEEE, d 'de' MMMM", max(12, u * 0.026), .regular, 0.65), b = big.size(), s = small.size()
+        let u = min(bounds.width, bounds.height), big = say(Tongue.hour, u * 0.2, .thin, 0.95), small = say(Tongue.english ? "EEEE, MMMM d" : "EEEE, d 'de' MMMM", max(12, u * 0.026), .regular, 0.65), b = big.size(), s = small.size()
         let size = CGSize(width: ceil(max(b.width, s.width)) + 8, height: ceil(b.height + s.height)), sc = p.scale
         let pic = sheet(Int(size.width * sc), Int(size.height * sc)) { c in
             c.scaleBy(x: sc, y: sc)
@@ -492,7 +490,7 @@ final class SceneView: NSView {
     /// Área da prateleira com a etiqueta logo abaixo, em pontos da janela.
     private var shelfZone: CGRect { let b = cam.shelf.map { quad($0).boundingBox }.reduce(CGRect.null) { $0.union($1) }; return CGRect(x: b.minX - 8, y: b.minY - 4, width: b.width + 16, height: tagFrame.maxY + 6 - b.minY + 4) }
     private var tagIDs: [String] { ["recentes"] + (chosen == nil ? [] : ["caixa"]) + ["fila", "tudo"] }
-    private var tagWords: [String] { tagIDs.map { $0 == "caixa" ? chosen?.title ?? "" : $0 == "fila" ? "Fila" : $0 == "tudo" ? "Ver tudo" : "Recentes" } }
+    private var tagWords: [String] { tagIDs.map { tr($0 == "caixa" ? chosen?.title ?? "" : $0 == "fila" ? "Fila" : $0 == "tudo" ? "Ver tudo" : "Recentes") } }
     private var tagParts: [CGFloat] { tagWords.map { ceil(($0 as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold)]).width) + 24 } }
     private var tagFrame: CGRect {
         guard let p = painter, let last = cam.shelf.last else { return .zero }
@@ -581,6 +579,11 @@ final class SceneView: NSView {
 
     private(set) var intro: Intro?, panel: Panel?
     var palette: Palette? { album }
+    /// Trocou o idioma: reescreve o que já estava na tela.
+    func retell() {
+        bar.retell(); edge.setAccessibilityLabel(tr("Abrir a biblioteca e a busca")); top.tell(force: true)
+        let before = card; setCard(); if card != before { paintSleeve(true) }
+    }
     func openIntro(_ a: App, _ p: Intro.Page) {
         closePanel(); closeLibrary(); if let intro { return intro.go(p) }
         hover(nil); showTag(false); hush(true)
@@ -709,9 +712,9 @@ final class SceneView: NSView {
         func same(_ a: String, _ b: String) -> Bool { a.trimmingCharacters(in: .whitespaces).lowercased() == b.trimmingCharacters(in: .whitespaces).lowercased() }
         let t = s["title"] as? String ?? "", a = s["artist"] as? String ?? "", b = s["album"] as? String ?? ""
         switch s["status"] as? String {
-        case "track": card = !taste.title ? Card() : asleep && clock < opening ? Card(title: t, artist: "Abrindo o \(s["app"] as? String ?? "app")…") : Card(title: t, artist: a, album: same(b, t) || same(b, a) ? "" : b) // álbum homônimo não repete
-        case "denied": card = Card(title: "Falta uma permissão", artist: "Ajustes → Privacidade e Segurança → Automação → Discko → \(s["app"] as? String == "Apple Music" ? "Música" : "Spotify")")
-        default: let a = s["app"] as? String ?? "Spotifast"; card = Card(title: "Escolha um disco", artist: s["closed"] as? Bool == true ? "Clique aqui pra abrir o \(a == "Apple Music" ? "Música" : a)" : "Dê o play no \(a == "Apple Music" ? "Música" : a) e ele toca aqui")
+        case "track": card = !taste.title ? Card() : asleep && clock < opening ? Card(title: t, artist: tr("Abrindo o %@…", s["app"] as? String ?? "app")) : Card(title: t, artist: a, album: same(b, t) || same(b, a) ? "" : b) // álbum homônimo não repete
+        case "denied": card = Card(title: tr("Falta uma permissão"), artist: tr("Ajustes → Privacidade e Segurança → Automação → Discko → %@", s["app"] as? String == "Apple Music" ? tr("Música") : "Spotify"))
+        default: let a = s["app"] as? String ?? "Spotifast"; card = Card(title: tr("Escolha um disco"), artist: s["closed"] as? Bool == true ? tr("Clique aqui pra abrir o %@", a == "Apple Music" ? tr("Música") : a) : tr("Dê o play no %@ e ele toca aqui", a == "Apple Music" ? tr("Música") : a))
         }
     }
 
@@ -725,7 +728,7 @@ final class SceneView: NSView {
     private var duration: Double { Double(s["duration"] as? Int ?? 0) }
     private var playing: Bool { s["playing"] as? Bool ?? false }
     private var now: Double { max(0, min(duration, base + (playing ? clock - at : 0))) }
-    private func setPos(_ ms: Double) { base = ms; at = clock; sing() }
+    private func setPos(_ ms: Double) { base = ms; at = clock; sing(); if !quiet, !bar.track.dragging { bar.time(now, duration) } }
 
     func update(_ n: Info) {
         let t = clock, isTrack = n["status"] as? String == "track"
@@ -753,7 +756,7 @@ final class SceneView: NSView {
     }
     @discardableResult private func setPlaying(_ on: Bool) -> Bool {
         guard playing != on else { return false }
-        setPos(now); s["playing"] = on; sing()
+        setPos(now); s["playing"] = on; sing(); pace()
         bar.play.icon(on ? "pause.fill" : "play.fill")
         goal = on ? 1 : 0; if on != (rate == 1) || !on { ramp() }
         swing(viaRest: false); crackle.on = wantsCrackle && on; stir()
@@ -941,7 +944,7 @@ final class SceneView: NSView {
     // MARK: Mouse e teclado
 
     private enum Spot: Equatable { case sleeve, name(Int), shelf(Int), tag(Int), verse(Int), disc, bar, table }
-    private var hot: Spot?, pressed: Spot?, entry: Double?, wheel: CGFloat = 0, quiet = true, rest: Timer?, clockTimer: Timer?
+    private var hot: Spot?, pressed: Spot?, entry: Double?, wheel: CGFloat = 0, quiet = true, rest: Timer?, clockTimer: Timer?, creepTimer: Timer?
 
     private func quad(_ q: [CGPoint]) -> CGPath {
         let p = CGMutablePath(); guard let t = painter else { return p }
@@ -979,14 +982,14 @@ final class SceneView: NSView {
         hot = to; if case .verse(let i) = to { wall.hot = i } else { wall.hot = nil }
         var text: String?, shape: [CGPoint] = [], tip: String?
         switch to {
-        case .sleeve: text = "Abrir no \(s["app"] as? String ?? "Spotifast")  ↗\u{FE0E}"; shape = cam.sleeve; if !taste.title { tip = "\(s["title"] ?? "") · \(s["artist"] ?? "")" }
-        case .shelf(let i): text = "▶\u{FE0E}  " + (onLists ? (shelfItem[i]?["title"] as? String).map { $0.count > 24 ? $0.prefix(23) + "…" : $0 } ?? "Tocar" : "Tocar"); shape = cam.shelf[i]; tip = shelfItem[i].map { "\($0["album"] ?? "") · \($0["artist"] ?? "")" }
-        case .name(let i): tip = "Abrir no \(s["app"] as? String ?? "Spotifast")"
+        case .sleeve: text = tr("Abrir no %@", s["app"] as? String ?? "Spotifast") + "  ↗\u{FE0E}"; shape = cam.sleeve; if !taste.title { tip = "\(s["title"] ?? "") · \(s["artist"] ?? "")" }
+        case .shelf(let i): text = "▶\u{FE0E}  " + (onLists ? (shelfItem[i]?["title"] as? String).map { $0.count > 24 ? $0.prefix(23) + "…" : $0 } ?? tr("Tocar") : tr("Tocar")); shape = cam.shelf[i]; tip = shelfItem[i].map { "\($0["album"] ?? "") · \($0["artist"] ?? "")" }
+        case .name(let i): tip = tr("Abrir no %@", s["app"] as? String ?? "Spotifast")
             if let w = written.first(where: { $0.id == i }) { // só um traço embaixo do texto
                 let line = CGMutablePath(); for (r, y) in zip(w.rows, w.under) { line.move(to: CGPoint(x: r.minX, y: y)); line.addLine(to: CGPoint(x: r.maxX, y: y)) }
                 CATransaction.begin(); CATransaction.setDisableActions(true); ring.path = line; ring.lineWidth = w.thick; ring.strokeColor = rgba(255, 246, 234, i == 0 ? 1 : i == 1 ? 0.9 : 0.75); CATransaction.commit()
             }
-        case .verse: tip = s["dj"] != nil ? "É este verso? Clique pra acertar a letra" : nil
+        case .verse: tip = s["dj"] != nil ? tr("É este verso? Clique pra acertar a letra") : nil
         default: break
         }
         toolTip = tip; var named = false; if case .name = to { named = true }
@@ -1026,10 +1029,16 @@ final class SceneView: NSView {
         if quiet {
             placeBar(); quiet = false; bar.isHidden = false; bar.layoutSubtreeIfNeeded(); bar.time(now, duration)
             NSAnimationContext.runAnimationGroup { $0.duration = 0.3; bar.animator().alphaValue = 1 }
-            let t = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in guard let self else { return }; followDock(); if !bar.track.dragging { bar.time(now, duration) } }
-            t.tolerance = 0.05; RunLoop.main.add(t, forMode: .common); clockTimer = t
+            pace()
         }
         arm(2.4)
+    }
+    /// Os relógios da barra e do braço. Parada a música, o do braço some e o da barra só cuida do Dock.
+    private func pace() {
+        func every(_ d: Double, _ slack: Double, _ f: @escaping () -> Void) -> Timer { let t = Timer(timeInterval: d, repeats: true) { _ in f() }; t.tolerance = slack; RunLoop.main.add(t, forMode: .common); return t }
+        clockTimer?.invalidate(); clockTimer = nil; creepTimer?.invalidate(); creepTimer = nil
+        if playing { creepTimer = every(0.5, 0.15) { [weak self] in self?.creep() } }
+        if !quiet { clockTimer = every(playing ? 0.2 : 1, playing ? 0.05 : 0.3) { [weak self] in guard let self else { return }; followDock(); if !bar.track.dragging { bar.time(now, duration) } } }
     }
     private func arm(_ after: Double) {
         rest?.invalidate()
