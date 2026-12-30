@@ -2,20 +2,29 @@
 
 [Português](README.pt-BR.md)
 
-A cosy turntable for your second monitor. It shows what's playing on Spotify, Spotifast or Apple Music. Native Swift, light on CPU and memory.
+A cosy turntable for your second monitor. It shows what's playing on your computer, on a record player. For macOS, Windows and Linux. Native code, no Electron, light on CPU and memory.
 
 ![Discko](docs/discko.webp)
 
 ## Install
 
-1. [Download Discko.dmg](https://github.com/yagodaoud/Discko/releases/latest/download/Discko.dmg)
-2. Open it and drag Discko to Applications.
-3. Open Discko. macOS will block it the first time, because the app isn't notarized by Apple. Go to **System Settings → Privacy & Security** and click **Open Anyway**.
+| | Download |
+|---|---|
+| **Windows** 10 or 11 | [Installer](https://github.com/yagodaoud/Discko/releases/latest/download/Discko-Windows-Setup.exe) · [portable zip](https://github.com/yagodaoud/Discko/releases/latest/download/Discko-Windows-Portable.zip) |
+| **macOS** 14 or later, Apple Silicon | [Discko.dmg](https://github.com/yagodaoud/Discko/releases/latest/download/Discko.dmg) |
+| **Linux** x86-64 | [AppImage](https://github.com/yagodaoud/Discko/releases/latest/download/Discko-Linux-x86_64.AppImage) · [.deb](https://github.com/yagodaoud/Discko/releases/latest/download/Discko-Linux-amd64.deb) · [tar.gz](https://github.com/yagodaoud/Discko/releases/latest/download/Discko-Linux-x86_64.tar.gz) |
 
-Needs macOS 14 or later and an Apple Silicon Mac. The app is in Portuguese for now.
+The app isn't signed with a paid certificate, so your system will warn you the first time:
+
+- **Windows:** click **More info**, then **Run anyway**.
+- **macOS:** drag Discko to Applications and open it, then go to **System Settings → Privacy & Security** and click **Open Anyway**.
+- **Linux:** make the AppImage executable (`chmod +x`). Needs Ubuntu 20.04, Debian 11 or newer.
+
+The app is in Portuguese for now.
 
 ## What it does
 
+- Follows Spotify and Spotifast on every system, plus Apple Music on the Mac and any other music app on Windows and Linux
 - Play, pause, skip, seek, volume, shuffle and repeat, with your recent albums on the shelf
 - Synced lyrics on the wall; click a line to jump to it
 - Morning, night and rain scenes, or colours taken from the album cover
@@ -25,14 +34,14 @@ Needs macOS 14 or later and an Apple Silicon Mac. The app is in Portuguese for n
 
 ## Build it yourself
 
-You need Apple's Command Line Tools (`xcode-select --install`).
-
 ```sh
 git clone https://github.com/yagodaoud/Discko.git
 cd Discko
-sh build.sh
-open build/Discko.app
 ```
+
+**macOS** (Swift, in `nativo/`) needs Apple's Command Line Tools: `sh build.sh`, then `open build/Discko.app`.
+
+**Windows and Linux** (Rust, in `pc/`) need [Rust](https://rustup.rs): `cd pc`, then `cargo run --release -p app`.
 
 ## Support
 

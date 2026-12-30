@@ -1614,6 +1614,11 @@ impl eframe::App for DisckoApp {
         }
 
         // Salva posição/tamanho da janela quando estabilizar
+        // em tela cheia, o cursor parado some junto com a barra
+        if self.fullscreen && self.photo.is_none() && self.bar_alpha <= 0.0 && !self.onboarding.active {
+            ctx.set_cursor_icon(egui::CursorIcon::None);
+        }
+
         self.save_window_geometry_if_needed(&ctx, false);
     }
 

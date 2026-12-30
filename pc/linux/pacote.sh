@@ -5,6 +5,8 @@
 set -e
 cd "$(dirname "$0")/.."
 V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1); T=x86_64-unknown-linux-gnu; O=$PWD/target/pacotes; mkdir -p "$O"
+# sem o nome da pasta de quem compilou dentro do executável
+export RUSTFLAGS="--remap-path-prefix=$HOME=. --remap-path-prefix=$PWD=discko"
 if command -v cargo-zigbuild >/dev/null && command -v zig >/dev/null; then cargo zigbuild --release -p app --target $T.2.31; else cargo build --release -p app --target $T; fi
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 monta() { # $1: pasta que faz papel de /usr

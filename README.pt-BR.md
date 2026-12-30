@@ -2,20 +2,27 @@
 
 [English](README.md)
 
-Um toca-discos aconchegante pro seu segundo monitor. Mostra o que está tocando no Spotify, no Spotifast ou no Apple Music. Feito em Swift nativo, leve de CPU e memória.
+Um toca-discos aconchegante pro seu segundo monitor. Mostra num vinil o que está tocando no computador. Pra macOS, Windows e Linux. Código nativo, sem Electron, leve de CPU e memória.
 
 ![Discko](docs/discko.webp)
 
 ## Instalar
 
-1. [Baixe o Discko.dmg](https://github.com/yagodaoud/Discko/releases/latest/download/Discko.dmg)
-2. Abra e arraste o Discko pra Aplicativos.
-3. Abra o Discko. Na primeira vez o macOS bloqueia, porque o app não é autenticado pela Apple. Vá em **Ajustes do Sistema → Privacidade e Segurança** e clique em **Abrir Mesmo Assim**.
+| | Baixar |
+|---|---|
+| **Windows** 10 ou 11 | [Instalador](https://github.com/yagodaoud/Discko/releases/latest/download/Discko-Windows-Setup.exe) · [zip portátil](https://github.com/yagodaoud/Discko/releases/latest/download/Discko-Windows-Portable.zip) |
+| **macOS** 14 ou mais novo, chip Apple | [Discko.dmg](https://github.com/yagodaoud/Discko/releases/latest/download/Discko.dmg) |
+| **Linux** x86-64 | [AppImage](https://github.com/yagodaoud/Discko/releases/latest/download/Discko-Linux-x86_64.AppImage) · [.deb](https://github.com/yagodaoud/Discko/releases/latest/download/Discko-Linux-amd64.deb) · [tar.gz](https://github.com/yagodaoud/Discko/releases/latest/download/Discko-Linux-x86_64.tar.gz) |
 
-Precisa de macOS 14 ou mais novo e de um Mac com chip Apple.
+O app não tem certificado pago, então o sistema avisa na primeira vez:
+
+- **Windows:** clique em **Mais informações** e em **Executar assim mesmo**.
+- **macOS:** arraste o Discko pra Aplicativos e abra; depois vá em **Ajustes do Sistema → Privacidade e Segurança** e clique em **Abrir Mesmo Assim**.
+- **Linux:** torne o AppImage executável (`chmod +x`). Precisa de Ubuntu 20.04, Debian 11 ou mais novo.
 
 ## O que faz
 
+- Acompanha o Spotify e o Spotifast em todos os sistemas, o Apple Music no Mac e qualquer outro app de música no Windows e no Linux
 - Play, pausa, pular, avançar, volume, aleatório e repetir, com seus álbuns recentes na prateleira
 - Letra sincronizada na parede; clique num verso pra pular até ele
 - Cenas de manhã, noite e chuva, ou nas cores da capa do álbum
@@ -25,14 +32,14 @@ Precisa de macOS 14 ou mais novo e de um Mac com chip Apple.
 
 ## Compilar
 
-Precisa das ferramentas de linha de comando da Apple (`xcode-select --install`).
-
 ```sh
 git clone https://github.com/yagodaoud/Discko.git
 cd Discko
-sh build.sh
-open build/Discko.app
 ```
+
+**macOS** (Swift, em `nativo/`) precisa das ferramentas de linha de comando da Apple: `sh build.sh` e depois `open build/Discko.app`.
+
+**Windows e Linux** (Rust, em `pc/`) precisam do [Rust](https://rustup.rs): `cd pc` e depois `cargo run --release -p app`.
 
 ## Apoiar
 

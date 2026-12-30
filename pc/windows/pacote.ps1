@@ -2,6 +2,8 @@
 $ErrorActionPreference = 'Stop'
 Set-Location "$PSScriptRoot\.."
 $versao = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version = "([^"]+)"').Groups[1].Value
+# sem o nome da pasta de quem compilou dentro do executável
+$env:RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE=. --remap-path-prefix=$PWD=discko"
 cargo build --release -p app
 if ($LASTEXITCODE) { exit 1 }
 New-Item -ItemType Directory -Force target\pacotes | Out-Null
