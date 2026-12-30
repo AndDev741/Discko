@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Discko
+GenericName=Now playing
+GenericName[pt_BR]=Tocando agora
+Comment=A cosy turntable for your second monitor
+Comment[pt_BR]=Uma vitrola aconchegante para o seu segundo monitor
+Exec=discko
+Icon=discko
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+StartupWMClass=discko
