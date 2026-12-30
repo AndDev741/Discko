@@ -38,6 +38,9 @@ open build/Discko.app
 
 O Discko é de graça. Se gostou, dá pra me pagar um café:
 
+[![GitHub Sponsors](https://img.shields.io/badge/GitHub_Sponsors-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/yagodaoud)
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-FF5E5B?style=for-the-badge&logo=kofi&logoColor=white)](https://ko-fi.com/yagodaoud)
+
 - **Pix (chave aleatória):** `630e3820-672f-41b4-b9d3-277e46708acf`
 - **Bitcoin:** `bc1quzsglc3w6v6sks8mtrlk2jmxk835hqmvffty7w`
 
