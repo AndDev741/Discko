@@ -1,0 +1,103 @@
+import AppKit
+import ServiceManagement
+
+// MARK: - Ajustes: um painel de vidro dentro da sala
+
+/// Cada mudança vale na hora, com a sala aparecendo do lado.
+final class Panel: NSView {
+    static let waits = [0, 1, 2, 5, 10, 15, 20, 30, 60]
+    static let sources = [("Automático", "auto"), ("Spotifast", "spotifast"), ("Spotify", "spotify"), ("Apple Music", "music")]
+    private weak var app: App?
+    private let back = pane(28, tint: NSColor(srgbRed: 0.09, green: 0.075, blue: 0.065, alpha: 0.55)), scroll = NSScrollView(), page = Page()
+    private let close: () -> Void
+    private final class Page: NSView { override var isFlipped: Bool { true } }
+    override var isFlipped: Bool { true }
+
+    init(_ a: App, height: CGFloat, close: @escaping () -> Void) {
+        app = a; self.close = close
+        super.init(frame: CGRect(x: 0, y: 0, width: 348, height: height)); wantsLayer = true; appearance = NSAppearance(named: .darkAqua)
+        addSubview(back); scroll.documentView = page; scroll.drawsBackground = false; scroll.hasVerticalScroller = false; scroll.automaticallyAdjustsContentInsets = false; scroll.wantsLayer = true; scroll.layer?.cornerRadius = 28; scroll.layer?.masksToBounds = true
+        addSubview(scroll); fill()
+    }
+    required init?(coder: NSCoder) { nil }
+    override func layout() { super.layout(); back.frame = bounds; scroll.frame = bounds }
+    override func hitTest(_ p: NSPoint) -> NSView? { super.hitTest(p) }
+    override func mouseDown(with e: NSEvent) {}
+
+    func fill() {
+        guard let app else { return }
+        let p = app.prefs, taste = Taste(p), w: CGFloat = 348, m: CGFloat = 16, at = scroll.contentView.bounds.origin
+        page.subviews.forEach { $0.removeFromSuperview() }
+        var y: CGFloat = 20, card = Page(), cy: CGFloat = 0; let cw = w - 2 * m
+        let t = words("Ajustes", 22, .bold); t.frame.origin = CGPoint(x: m + 4, y: y); page.addSubview(t)
+        let x = IconButton("xmark", "Fechar", size: 12) { [weak self] in self?.close() }; x.frame = CGRect(x: w - m - 30, y: y, width: 30, height: 30); x.lit = true; page.addSubview(x); y += 44
+        func open(_ name: String) {
+            let l = words(name.uppercased(), 11, .bold, 0.5); l.frame.origin = CGPoint(x: m + 6, y: y); page.addSubview(l); y = l.frame.maxY + 7
+            card = Page(frame: CGRect(x: m, y: y, width: cw, height: 0)); card.wantsLayer = true; card.layer?.backgroundColor = rgba(255, 255, 255, 0.07); card.layer?.cornerRadius = 18; page.addSubview(card); cy = 6
+        }
+        func shut() { cy += 6; card.frame.size.height = cy; y = card.frame.maxY + 18 }
+        func line(_ name: String, _ sub: String? = nil, _ v: NSView? = nil) {
+            let l = words(name, 13, .medium, 0.95), h: CGFloat = sub == nil ? 40 : 54; l.frame.origin = CGPoint(x: 14, y: cy + (sub == nil ? 12 : 9)); card.addSubview(l)
+            if let sub { let s = words(sub, 11, .regular, 0.55); s.frame = CGRect(x: 14, y: cy + 28, width: cw - 28 - (v?.frame.width ?? 0) - 8, height: 15); s.lineBreakMode = .byTruncatingTail; s.toolTip = sub; card.addSubview(s) }
+            if let v { v.frame.origin = CGPoint(x: cw - 14 - v.frame.width, y: cy + (h - v.frame.height) / 2); card.addSubview(v) }; cy += h
+        }
+        func slide(_ name: String, _ f: CGFloat, _ say: @escaping (CGFloat) -> String, live: Bool = true, _ act: @escaping (CGFloat) -> Void) {
+            let l = words(name, 13, .medium, 0.95), v = words(say(f), 12, .medium, 0.6), s = Slider(name); l.frame.origin = CGPoint(x: 14, y: cy + 9); card.addSubview(l)
+            v.alignment = .right; v.frame = CGRect(x: cw - 134, y: cy + 10, width: 120, height: 16); card.addSubview(v); s.frame = CGRect(x: 14, y: cy + 30, width: cw - 28, height: 24); s.value = f; card.addSubview(s)
+            s.move = { v.stringValue = say($0); if live { act($0) } }; s.done = { v.stringValue = say($0); act($0) }; cy += 60
+        }
+        func flip(_ name: String, _ sub: String? = nil, _ on: Bool, _ act: @escaping (Bool) -> Void) { line(name, sub, Toggle(name, on, act)) }
+        func percent(_ low: CGFloat, _ f: CGFloat) -> Int { Int((low + f * (100 - low)).rounded()) }
+
+        open("Música")
+        var bx: CGFloat = 10; let bw = (cw - 20) / CGFloat(Self.sources.count)
+        for (name, id) in Self.sources {
+            let s: Source? = id == "spotifast" ? app.player.fast : id == "spotify" ? app.player.official : id == "music" ? app.player.apple : nil
+            let b = AppButton(frame: CGRect(x: bx, y: cy + 4, width: bw, height: 74)); b.set(name, s == nil ? NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil) : s?.installed.map { NSWorkspace.shared.icon(forFile: $0.path) }, on: app.player.choice == id) { [weak self] in app.setPlayer(id); self?.fill() }
+            b.isEnabled = s == nil || s?.installed != nil; b.alphaValue = b.isEnabled ? 1 : 0.35; card.addSubview(b); bx += bw
+        }
+        cy += 82
+        let on = app.account.on; line("Conta do Spotify", on ? "Conectada: fila e busca" : "Pra ver a fila e buscar", GlassButton(on ? "Sair" : "Conectar", size: 12) { on ? app.logOut() : app.openConnect() }); shut()
+
+        open("Sala")
+        let tw = (cw - 12) / 4
+        for (i, t) in Theme.all.enumerated() {
+            let b = ThemeButton(frame: CGRect(x: 6 + CGFloat(i % 4) * tw, y: cy + CGFloat(i / 4) * 76, width: tw, height: 76)), a = app.view.palette, pair = t.id == "capa" && a != nil ? [a!.light.cgColor, a!.room.cgColor] : t.swatch.map { hex($0) }
+            b.set(t, pair, on: t.id == app.scene) { [weak self] in p.set(t.id, forKey: "scene"); app.configure(); self?.fill() }; card.addSubview(b)
+        }
+        cy += CGFloat((Theme.all.count + 3) / 4) * 76 + 4
+        slide("Força da cor", CGFloat(taste.tint - 15) / 85, { "\(percent(15, $0))%" }, live: false) { p.set(percent(15, $0), forKey: "forcaCor"); app.configure() }
+        flip("Nome na capa", "Música, artista e álbum", taste.title) { p.set(!$0, forKey: "semTitulo"); app.configure() }
+        flip("Por cima da barra do Mac", "Em tela cheia, a sala vai até o topo", !p.bool(forKey: "barraDoMac")) { p.set(!$0, forKey: "barraDoMac"); app.configure() }
+        flip("Player sempre visível", nil, p.bool(forKey: "fixo")) { app.view.pin($0) }; shut()
+
+        open("Letra e som")
+        flip("Letra na parede", "Clique num verso pra pular até ele", p.bool(forKey: "letra")) { p.set($0, forKey: "letra"); app.configure() }
+        flip("Chiado de vinil", nil, p.bool(forKey: "crackle")) { p.set($0, forKey: "crackle"); app.configure() }
+        slide("Volume do chiado", CGFloat(taste.crackle - 5) / 95, { "\(percent(5, $0))%" }) { p.set(percent(5, $0), forKey: "chiadoVolume"); app.configure() }; shut()
+
+        open("Descanso"); let last = CGFloat(Self.waits.count - 1)
+        func wait(_ f: CGFloat) -> Int { Self.waits[Int((f * last).rounded())] }
+        slide("Relógio com a música parada", CGFloat(Self.waits.firstIndex(of: app.restMinutes) ?? 4) / last, { let n = wait($0); return n == 0 ? "Nunca" : n == 60 ? "1 hora" : "\(n) min" }) { p.set(wait($0), forKey: "descanso"); app.configure() }
+        slide("Escurecer a sala", CGFloat(taste.dark - 40) / 60, { "\(percent(40, $0))%" }) { p.set(percent(40, $0), forKey: "escuro"); app.configure(); app.view.peekRest() }; shut()
+
+        open("Mac")
+        flip("Abrir ao iniciar o Mac", nil, SMAppService.mainApp.status == .enabled) { _ in app.toggleLogin() }
+        line("Abertura", nil, GlassButton("Ver de novo", size: 12) { app.replay() }); shut()
+        page.frame = CGRect(x: 0, y: 0, width: w, height: y + 4); scroll.contentView.scroll(to: at); scroll.reflectScrolledClipView(scroll.contentView)
+    }
+}
+
+private final class AppButton: NSButton {
+    private var act: () -> Void = {}
+    func set(_ t: String, _ icon: NSImage?, on: Bool, _ act: @escaping () -> Void) {
+        self.act = act; target = self; action = #selector(fire); isBordered = false; title = ""; wantsLayer = true; focusRingType = .none; setAccessibilityLabel(t)
+        layer?.cornerRadius = 13; layer?.backgroundColor = rgba(255, 236, 210, on ? 0.2 : 0)
+        let pic = NSImageView(image: icon ?? NSImage()), n = words(t, 10.5, on ? .semibold : .medium, on ? 1 : 0.7); pic.contentTintColor = Bar.amber; pic.imageScaling = .scaleProportionallyUpOrDown
+        pic.frame = CGRect(x: bounds.midX - 18, y: 8, width: 36, height: 36); n.alignment = .center; n.frame = CGRect(x: 0, y: 51, width: bounds.width, height: 14); addSubview(pic); addSubview(n)
+    }
+    override var isFlipped: Bool { true }
+    override func hitTest(_ p: NSPoint) -> NSView? { isEnabled && frame.contains(p) ? self : nil }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    @objc private func fire() { act() }
+}
