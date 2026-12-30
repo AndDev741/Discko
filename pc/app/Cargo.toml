@@ -1,0 +1,18 @@
+[package]
+name = "app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+base.workspace = true
+sala.workspace = true
+som.workspace = true
+nuvem.workspace = true
+egui.workspace = true
+eframe.workspace = true
+image.workspace = true
+
+[[bin]]
+name = "discko"
+path = "src/main.rs"
